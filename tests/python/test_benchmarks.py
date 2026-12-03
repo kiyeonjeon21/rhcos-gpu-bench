@@ -87,7 +87,8 @@ class Hpl(unittest.TestCase):
     def test_mxp_requests_host_memory(self):
         s = spec("hpl-mxp", {"HPL_MEM_FRACTION": "0.1"})
         self.assertIn("--nporder row", s["command"])
-        self.assertTrue(s["memory"].endswith("Gi"))
+        n = s["hpl"]["N"]
+        self.assertEqual(s["memory"], f"{-(-(n * n * 8 + b.HPL_MXP_HOST_HEADROOM) // (1 << 20))}Mi")
         self.assertEqual(s["hpl"]["NB"], 2048)
 
 
@@ -164,6 +165,64 @@ class Profiles(unittest.TestCase):
                 self.assertIn(s["load"], ("smoke", "sustained"))
                 if f.endswith("-smoke.env"):
                     self.assertEqual(s["load"], "smoke", f)
+
+
+def mxp(values, free, nodes=("n1",)):
+    gl = gpus(1)
+    return b.build_spec("hpl-mxp", "t", dict(values), "job", list(nodes), 1, gl, ROOT, "run-1", node_free_memory=free)
+
+
+class HplMxpHostMemory(unittest.TestCase):
+    """g6.xlarge: 1x L4 (23034 MiB) on a node with 9.6 GiB free for a pod (first lab run)."""
+
+    FREE = int(9.63 * (1 << 30))
+
+    def _mib(self, s):
+        self.assertTrue(s["memory"].endswith("Mi"))
+        return int(s["memory"][:-2]) * (1 << 20)
+
+    def test_n_lowered_to_fit_host_memory(self):
+        s = mxp({"HPL_MEM_FRACTION": "0.8"}, self.FREE)
+        n = s["hpl"]["N"]
+        self.assertEqual(n % s["hpl"]["NB"], 0)
+        self.assertLessEqual(n * n * 8 + b.HPL_MXP_HOST_HEADROOM, self.FREE)
+        self.assertLessEqual(self._mib(s), self.FREE)
+        self.assertTrue(any("N lowered" in x for x in s["notes"]))
+
+    def test_large_host_keeps_gpu_sized_n(self):
+        s = mxp({"HPL_MEM_FRACTION": "0.8"}, 512 << 30)
+        self.assertEqual(s["hpl"]["N"], b.hpl_problem_size(23034 * (1 << 20), 0.8, s["hpl"]["NB"]))
+        self.assertEqual(s["notes"], [])
+
+    def test_explicit_n_that_does_not_fit_is_refused(self):
+        with self.assertRaises(UserError):
+            mxp({"HPL_N": "40960"}, self.FREE)
+
+    def test_too_little_host_memory_is_refused(self):
+        with self.assertRaises(UserError):
+            mxp({"HPL_MEM_FRACTION": "0.8"}, 3 << 30)
+
+    def test_matrix_is_split_across_nodes(self):
+        one = mxp({"HPL_N": "24576"}, 64 << 30)
+        two = mxp({"HPL_N": "24576"}, 64 << 30, nodes=("n1", "n2"))
+        self.assertLess(self._mib(two), self._mib(one))
+
+
+class DcgmParams(unittest.TestCase):
+    def test_params_are_passed_and_recorded(self):
+        s = spec("dcgm", {"DCGM_LEVEL": "2", "DCGM_PARAMS": "pcie.min_pci_width=8"})
+        self.assertIn("dcgmi diag -r 2 -p 'pcie.min_pci_width=8' -j", s["command"])
+        self.assertTrue(any("thresholds changed" in n for n in s["notes"]))
+
+    def test_shell_metacharacters_are_refused(self):
+        for bad in ("x=1'; rm -rf /", "a=$(id)", "a=1 b=2", "noequals"):
+            with self.assertRaises(UserError, msg=bad):
+                spec("dcgm", {"DCGM_LEVEL": "2", "DCGM_PARAMS": bad})
+
+    def test_default_has_no_params(self):
+        s = spec("dcgm", {"DCGM_LEVEL": "2"})
+        self.assertNotIn(" -p ", s["command"])
+        self.assertEqual(s["notes"], [])
 
 
 if __name__ == "__main__":

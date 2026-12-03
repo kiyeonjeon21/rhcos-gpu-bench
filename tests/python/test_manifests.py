@@ -94,6 +94,21 @@ class Job(unittest.TestCase):
         (pod,) = pods(objs)
         self.assertNotIn("limits", pod["containers"][0]["resources"])
 
+    def test_command_file_paths_are_where_the_pod_mounts_them(self):
+        # Regression: HPL read /opt/rhcos-gpu-bench/files/HPL.dat while the ConfigMap put it at
+        # /opt/rhcos-gpu-bench/run/files/HPL.dat; xhpl then crashed with exit 139 on the first run.
+        for bench, values in (("hpl", {"HPL_MEM_FRACTION": "0.1"}),
+                              ("vdbench", {"VDB_WORKLOADS": "seq-read"})):
+            s = _spec(bench, values, count=0 if bench == "vdbench" else 1)
+            objs = m.single_node_objects(s, "ns", "entry", "kx")
+            pod = pods(objs)[0]
+            vol = next(v for v in pod["volumes"] if v["name"] == "bench")
+            mount = next(x for x in pod["containers"][0]["volumeMounts"] if x["name"] == "bench")["mountPath"]
+            mounted = {f"{mount}/{i['path']}" for i in vol["configMap"]["items"]}
+            for name in s["files"]:
+                self.assertIn(f"{b.FILES}/{name}", s["command"])
+                self.assertIn(f"{b.FILES}/{name}", mounted, bench)
+
     def test_configmap_carries_spec_and_files(self):
         s = _spec("hpl", {"HPL_MEM_FRACTION": "0.1"})
         cm = m.single_node_objects(s, "ns", "entry", "kx")[0]

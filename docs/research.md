@@ -25,6 +25,7 @@ Multi-node NCCL over AWS EFA has no supported stack on RHCOS.
 - 26.7.x is supported, 26.3.x deprecated, 25.10.x and older end of support [confirmed: [platform support](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/platform-support.html)].
 - The OpenShift console's default channel is still `v26.3` while the latest is `v26.7` [confirmed: [install guide](https://docs.nvidia.com/datacenter/cloud-native/openshift/latest/install-gpu-ocp.html)].
   The toolkit therefore picks the newest `vNN.N` channel instead of the package default (`benchlib/kube.py: pick_channel`).
+  On the OCP 4.20.46 lab on 2026-12-03 the catalog's `defaultChannel` was already `v26.7` (26.7.3), so both choices agree there [verified here: `oc get packagemanifest gpu-operator-certified`].
 - Driver branches: R580 LTSB (EOL June 2028), R595 Production (March 2027), R620 LTSB (September 2029), all CUDA 13 [confirmed: [supported drivers](https://docs.nvidia.com/datacenter/tesla/drivers/supported-drivers-and-cuda-toolkit-versions.html)].
 - 26.7.3 ships NVIDIA Container Toolkit 1.20.2 and DCGM 4.7.0 [confirmed: [release notes](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/release-notes.html)].
 - B200 needs GPU Operator 25.3.0 or later and driver 570.133.20 or later [confirmed: release notes].
@@ -51,6 +52,8 @@ Open: the exact default/recommended driver per 26.7.x patch release (the publish
 - The AWS lab uses 4.20 instead of 4.18: 4.18's maintenance phase ended on 2026-08-25 and its EUS Term 1 ends on 2027-02-25, while 4.20 is a newer even-numbered (EUS) release on the same RHEL 9 based RHCOS, certified for GPU Operator 26.7.x.
 - `stable-4.20` on mirror.openshift.com pointed to 4.20.46 (created 2026-11-05) on 2026-12-04 [verified here].
 - 4.20 maintenance support runs to 2027-04-21 [secondary: endoflife.date]; its EUS end date was not checked.
+- RHCOS for 4.20.46 is `9.6.20261104-0`, based on RHEL 9.6 with kernel 5.14.0-570.154.1.el9_6, CRI-O 1.33.13 [verified here: `./bench inventory`].
+  Its `/etc/os-release` has no `RHEL_VERSION`; the toolkit reads `REDHAT_SUPPORT_PRODUCT_VERSION` instead.
 - Nothing in the toolkit depends on 4.18 specifically; on-prem 4.18 clusters are supported targets.
 
 ## 3. How the driver reaches the host (Mode A)
@@ -70,7 +73,8 @@ Consequences for the design [inferred]:
 - Binaries must be self-contained (RHCOS has no toolchain, and installing packages is a host modification), so each image ships a payload with its own CUDA runtime, NCCL and MPI.
 - The glibc of the UBI 9 build images matches RHEL 9.4; this breaks on RHCOS 10 / OCP 5.0.
 
-Open: the exact library directory under `/run/nvidia/driver` (`usr/lib64` is expected; the toolkit probes several).
+Observed on the lab (OCP 4.20.46, GPU Operator 26.7.3, driver 595.91.07): `/run/nvidia/driver/usr/lib64/libcuda.so.1` and `/run/nvidia/driver/usr/bin/nvidia-smi` [verified here: `./bench inventory`].
+The kernel modules were the open ones (`kernelModuleType: auto`) on an L4.
 
 ## 4. CDI and Podman on the node (Mode B)
 
@@ -89,12 +93,13 @@ Design consequences:
   `PODMAN_LABEL_DISABLE=1` exists as an explicit, recorded deviation for when SELinux denies device access.
 - Kubernetes does not see Podman's GPU use, so the node must be cordoned and idle first.
 
-Open: the Podman version on RHCOS 4.18 and whether `label=disable` is avoidable there (to be answered by the AWS run).
+Observed on the lab (RHCOS 9.6 for OCP 4.20.46): Podman 5.4.0, SELinux Enforcing, `container_use_devices` off, and both CDI kinds above present in `/var/run/cdi` [verified here: `./bench inventory`].
+Open: whether `label=disable` is avoidable (answered only by a Mode B run).
 
 ## 5. Security context constraints
 
 - `restricted-v2` drops all capabilities and allows only `NET_BIND_SERVICE` to be added [secondary: [managing SCCs](https://docs.redhat.com/ko/documentation/openshift_container_platform/4.18/html/authentication_and_authorization/managing-pod-security-policies)].
-- NVIDIA's OpenShift sample GPU pod needs no special security context [confirmed: install guide], so single-node benchmarks run under `restricted-v2` [inferred; to be confirmed on the cluster].
+- NVIDIA's OpenShift sample GPU pod needs no special security context [confirmed: install guide], so single-node benchmarks run under `restricted-v2` [verified here: gpu-burn, NCCL and DCGM r1 pods on the OCP 4.20.46 lab were admitted under `restricted-v2`, recorded as `admitted_scc` in `run.json`].
 - GPUDirect RDMA test pods add `IPC_LOCK` and request `rdma/rdma_shared_device_*` [secondary: [Network Operator quick start](https://docs.nvidia.com/networking/display/kubernetes2641/quick-start/ipoib-rdma-shared.html)].
   The toolkit's `rhcos-gpu-bench-rdma` SCC is `restricted-v2` plus `IPC_LOCK`, granted only to one service account.
 - AWS EFA pods also need `hugepages-2Mi` [confirmed: [EKS EFA](https://docs.aws.amazon.com/eks/latest/userguide/device-management-efa.html)].

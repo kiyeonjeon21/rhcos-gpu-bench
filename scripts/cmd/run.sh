@@ -75,6 +75,21 @@ bench_run() {
     export IMAGE_DCGM
   fi
 
+  # HPL-MxP keeps its FP64 matrix in host memory: size it by what a pod can still get on the node.
+  if [[ "$bench" == hpl-mxp ]]; then
+    local free min_free='' tmpd
+    tmpd="$(mktemp -d)"
+    for n in "${nodes[@]}"; do
+      oc get node "$n" -o json >"$tmpd/node.json" || die "cannot read node $n"
+      oc get pods -A --field-selector "spec.nodeName=$n" -o json >"$tmpd/pods.json" \
+        || die "cannot list the pods on node $n"
+      free="$(py node-free --node "$tmpd/node.json" --pods "$tmpd/pods.json")"
+      [[ -z "$min_free" || "$free" -lt "$min_free" ]] && min_free="$free"
+    done
+    rm -rf "$tmpd"
+    facts_args+=(--node-free-memory "$min_free")
+  fi
+
   local set_args=() s
   for s in "${OPT_EXTRA[@]}"; do set_args+=(--set "$s"); done
   [[ -n "$OPT_DURATION" ]] && set_args+=(--duration "$OPT_DURATION")

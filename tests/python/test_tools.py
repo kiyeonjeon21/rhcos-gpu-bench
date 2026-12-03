@@ -252,5 +252,26 @@ class TemplateCallSites(unittest.TestCase):
         self.assertGreaterEqual(calls, 5)
 
 
+class NodeFree(unittest.TestCase):
+    def test_quantities(self):
+        from benchlib import kube
+        self.assertEqual(kube.parse_quantity("14584976Ki"), 14584976 * 1024)
+        self.assertEqual(kube.parse_quantity("4381Mi"), 4381 * (1 << 20))
+        self.assertEqual(kube.parse_quantity("1G"), 10**9)
+        self.assertEqual(kube.parse_quantity("100m"), 0.1)
+        self.assertEqual(kube.parse_quantity("2"), 2)
+
+    def test_free_is_allocatable_minus_live_requests(self):
+        from benchlib import kube
+
+        def pod(phase, *reqs, init=None):
+            return {"status": {"phase": phase},
+                    "spec": {"containers": [{"resources": {"requests": {"memory": r}}} for r in reqs],
+                             "initContainers": [{"resources": {"requests": {"memory": init}}}] if init else []}}
+        node = {"status": {"allocatable": {"memory": "10Gi"}}}
+        pods = {"items": [pod("Running", "1Gi", "512Mi"), pod("Succeeded", "4Gi"), pod("Pending", "100Mi", init="2Gi")]}
+        self.assertEqual(kube.node_free(node, pods), (10 << 30) - (1536 << 20) - (2 << 30))
+
+
 if __name__ == "__main__":
     unittest.main()

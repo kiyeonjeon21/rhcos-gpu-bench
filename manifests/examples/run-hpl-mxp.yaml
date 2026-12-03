@@ -191,7 +191,7 @@ data:
       "needs_gpu": true,
       "shm": "16Gi",
       "cpu": "",
-      "memory": "77Gi",
+      "memory": "73760Mi",
       "security": "restricted",
       "storage": null,
       "supported_modes": [
@@ -277,10 +277,10 @@ spec:
           resources:
             requests:
               cpu: "1"
-              memory: 77Gi
+              memory: 73760Mi
             limits:
               nvidia.com/gpu: 4
-              memory: 77Gi
+              memory: 73760Mi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

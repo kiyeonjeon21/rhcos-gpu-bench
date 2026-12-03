@@ -37,6 +37,54 @@ def gpu_pods(pod_list: dict) -> list:
     return sorted(out)
 
 
+_BIN = {"Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30, "Ti": 1 << 40, "Pi": 1 << 50, "Ei": 1 << 60}
+_DEC = {"k": 10**3, "M": 10**6, "G": 10**9, "T": 10**12, "P": 10**15, "E": 10**18}
+
+
+def parse_quantity(q) -> float:
+    """A Kubernetes resource quantity ("14584976Ki", "4381Mi", "1.5G", "100m", "1e3") as a number."""
+    q = str(q).strip()
+    if not q:
+        return 0.0
+    for suffix, mult in _BIN.items():
+        if q.endswith(suffix):
+            return float(q[:-2]) * mult
+    if q[-1] in _DEC:
+        return float(q[:-1]) * _DEC[q[-1]]
+    if q.endswith("m"):
+        return float(q[:-1]) / 1000
+    return float(q)
+
+
+def pod_request(pod: dict, resource: str) -> float:
+    """The scheduler's view of one pod's request: max(sum of containers, largest init container)
+    plus pod overhead."""
+    spec = pod.get("spec") or {}
+
+    def req(c):
+        return parse_quantity(((c.get("resources") or {}).get("requests") or {}).get(resource, 0))
+    main = sum(req(c) for c in spec.get("containers") or [])
+    init = max((req(c) for c in spec.get("initContainers") or []), default=0)
+    return max(main, init) + parse_quantity((spec.get("overhead") or {}).get(resource, 0))
+
+
+def node_free(node: dict, pod_list: dict, resource: str = "memory") -> int:
+    """Allocatable minus what non-terminal pods on the node already request: what a new pod can get."""
+    alloc = parse_quantity(((node.get("status") or {}).get("allocatable") or {}).get(resource, 0))
+    used = sum(pod_request(p, resource) for p in pod_list.get("items", [])
+               if (p.get("status") or {}).get("phase") not in TERMINAL_PHASES)
+    return max(0, int(alloc - used))
+
+
+def _cmd_node_free(args) -> int:
+    with open(args.node, encoding="utf-8") as fh:
+        node = json.load(fh)
+    with open(args.pods, encoding="utf-8") as fh:
+        pods = json.load(fh)
+    print(node_free(node, pods, args.resource))
+    return 0
+
+
 def _cmd_gpu_pods(_args) -> int:
     for name in gpu_pods(json.load(sys.stdin)):
         print(name)
@@ -46,6 +94,11 @@ def _cmd_gpu_pods(_args) -> int:
 def register(sub) -> None:
     p = sub.add_parser("gpu-pods", help="list non-terminal pods holding GPUs (pod list JSON on stdin)")
     p.set_defaults(func=_cmd_gpu_pods)
+    p = sub.add_parser("node-free", help="allocatable minus requests of the pods on a node")
+    p.add_argument("--node", required=True, help="oc get node -o json")
+    p.add_argument("--pods", required=True, help="oc get pods -A --field-selector spec.nodeName=... -o json")
+    p.add_argument("--resource", default="memory")
+    p.set_defaults(func=_cmd_node_free)
     register_olm(sub)
     register_cdi(sub)
 

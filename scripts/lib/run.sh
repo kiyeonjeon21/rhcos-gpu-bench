@@ -435,7 +435,7 @@ run_mode_host() {
   local cmd envs unit
   cmd="$(spec_get command)"
   cmd="${cmd//\/opt\/rhcos-gpu-bench\/payload/$HOST_DIR/payload}"
-  cmd="${cmd//\/opt\/rhcos-gpu-bench\/files/$HOST_DIR/run/files}"
+  cmd="${cmd//\/opt\/rhcos-gpu-bench\/run/$HOST_DIR/run}"
   unit="rgb-$(basename "$HOST_DIR" | tail -c 9)"
   envs="$(
     python3 - "$RUN_SPEC" "$HOST_DIR" "$driver_lib" "${smi:-nvidia-smi}" "$cmd" <<'PY'

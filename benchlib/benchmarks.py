@@ -7,7 +7,7 @@ A run spec is a plain dict (written to run-spec.json in the result directory):
 
 `command` is a POSIX shell command line run by scripts/payload/entry.sh in the benchmark's
 working directory. `files` are generated inputs (HPL.dat, Vdbench parameter files) placed next
-to entry.sh in /opt/rhcos-gpu-bench/files.
+to entry.sh in /opt/rhcos-gpu-bench/run/files, in every mode.
 """
 
 from __future__ import annotations
@@ -22,7 +22,9 @@ from . import profiles
 from .errors import UserError
 
 PAYLOAD = "/opt/rhcos-gpu-bench/payload"
-FILES = "/opt/rhcos-gpu-bench/files"
+# Mode C mounts the run ConfigMap at /opt/rhcos-gpu-bench/run (files/ inside it), Mode B mounts the
+# node's run directory there, and Mode A rewrites this prefix to the node's run directory.
+FILES = "/opt/rhcos-gpu-bench/run/files"
 MODES = ("job", "podman", "host")
 SMOKE_MAX_SECONDS = 120
 BENCHMARKS = ("gpu-burn", "nccl", "hpl", "hpl-mxp", "vdbench", "dcgm")
@@ -111,6 +113,14 @@ def process_grid(n: int, p_ge_q: bool = False) -> tuple:
             best = (p, n // p)
     p, q = best
     return (q, p) if p_ge_q else (p, q)
+
+
+# Host memory HPL-MxP needs beyond its FP64 matrix: CUDA, MPI and UCX buffers.
+HPL_MXP_HOST_HEADROOM = 3 << 30
+
+
+def _gib(b: float) -> str:
+    return f"{b / (1 << 30):.1f}"
 
 
 def hpl_problem_size(total_mem_bytes: int, fraction: float, nb: int) -> int:
@@ -276,13 +286,32 @@ def _hpl_common(values, ctx, mxp: bool):
     env = {}
     files = {}
     memory = ""
+    notes = []
     if mxp:
+        # With the default --Anq-device 0, HPL-MxP keeps the FP64 matrix in host memory: on 1x L4,
+        # N=16384 (2 GiB matrix) reported "host memory consumption MAX = 2.001 GB". The pod requests
+        # the node's share of the matrix plus headroom, and the request is also its limit.
+        n_nodes = max(1, len(ctx["nodes"]))
+        free = ctx.get("node_free_memory")
+        if free:
+            fit = int(math.sqrt(max(0, free - HPL_MXP_HOST_HEADROOM) * n_nodes / 8))
+            fit -= fit % nb
+            if values.get("HPL_N"):
+                if n > fit:
+                    raise UserError(f"HPL_N={n} needs {_gib(n * n * 8 / n_nodes)} GiB of host memory per node; "
+                                    f"the node has {_gib(free)} GiB free for a pod (largest N that fits: {fit})")
+            elif n > fit:
+                if fit < nb * 4:
+                    raise UserError(f"HPL-MxP: only {_gib(free)} GiB of host memory is free for a pod on the node; "
+                                    "too little for a meaningful problem")
+                notes.append(f"N lowered from {n} to {fit}: HPL-MxP keeps the FP64 matrix in host memory, "
+                             f"and the node has {_gib(free)} GiB free for a pod")
+                n = fit
         cmd = (f"{launch} /workspace/hpl-mxp.sh --gpu-affinity {affinity} --n {n} --nb {nb} "
                f"--nprow {p} --npcol {q} --nporder row")
         result_class = "hpl-mxp"
-        # With the default --Anq-device 0, HPL-MxP keeps the FP64 matrix in host memory.
-        # Request it so the scheduler only places the pod where that memory exists.
-        memory = f"{int(n * n * 8 / (1 << 30)) + 8}Gi"
+        # MiB, not GiB: rounding up to whole GiB can push a request that fits past what is free.
+        memory = f"{math.ceil((n * n * 8 / n_nodes + HPL_MXP_HOST_HEADROOM) / (1 << 20))}Mi"
     else:
         files["HPL.dat"] = hpl_dat(n, nb, p, q)
         # --no-multinode turns off NVSHMEM's remote transport, which needs an RDMA network.
@@ -305,6 +334,7 @@ def _hpl_common(values, ctx, mxp: bool):
         "hpl": {"N": n, "NB": nb, "P": p, "Q": q, "gpus": n_gpu, "mem_fraction": values.get("HPL_MEM_FRACTION")},
         "shm": "16Gi",
         "memory": memory,
+        "notes": notes,
     }
 
 
@@ -393,11 +423,21 @@ def _dcgm(values, ctx):
     level = _int(values, "DCGM_LEVEL", 1)
     if level not in (1, 2, 3, 4):
         raise UserError("DCGM_LEVEL must be 1-4")
+    # Test parameters (dcgmi diag -p), e.g. pcie.min_pci_width=8 where a platform wires the GPU with
+    # fewer lanes than DCGM expects. Changing a pass threshold is a deliberate, recorded decision.
+    params = values.get("DCGM_PARAMS", "")
+    notes = []
+    if params:
+        if not re.fullmatch(r"[A-Za-z0-9_.]+=[A-Za-z0-9_.]+(;[A-Za-z0-9_.]+=[A-Za-z0-9_.]+)*", params):
+            raise UserError("DCGM_PARAMS must look like test.parameter=value[;test.parameter=value]")
+        notes.append(f"DCGM pass thresholds changed: -p {params}")
+    pflag = f" -p '{params}'" if params else ""
     cmd = ("nv-hostengine -n --log-filename /tmp/nv-hostengine.log & "
            "sleep 5; dcgmi discovery -l; "
-           f"dcgmi diag -r {level} -j > \"$BENCH_RESULTS/dcgm-diag.json\"; rc=$?; "
+           f"dcgmi diag -r {level}{pflag} -j > \"$BENCH_RESULTS/dcgm-diag.json\"; rc=$?; "
            "cat \"$BENCH_RESULTS/dcgm-diag.json\"; kill %1 2>/dev/null; exit $rc")
     return {
+        "notes": notes,
         "image_key": "IMAGE_DCGM",
         "command": cmd,
         "timeout": {1: 600, 2: 1800, 3: 3600, 4: 4 * 3600}[level],
@@ -429,7 +469,7 @@ def load_images(root: str) -> dict:
 
 
 def build_spec(benchmark: str, profile_name: str, values: dict, mode: str, nodes: list,
-               gpu_count: int, gpus: list, root: str, run_id: str = "") -> dict:
+               gpu_count: int, gpus: list, root: str, run_id: str = "", node_free_memory: int = 0) -> dict:
     if benchmark not in BUILDERS:
         raise UserError(f"unknown benchmark {benchmark} (one of {', '.join(BENCHMARKS)})")
     if values.get("BENCHMARK") and values["BENCHMARK"] != benchmark:
@@ -437,7 +477,8 @@ def build_spec(benchmark: str, profile_name: str, values: dict, mode: str, nodes
     if mode not in MODES:
         raise UserError(f"--mode must be one of {', '.join(MODES)}")
     gpu_profile = match_gpu_profile(gpus[0]["name"], root) if gpus else {}
-    ctx = {"mode": mode, "nodes": nodes, "gpu_count": gpu_count, "gpus": gpus, "gpu_profile": gpu_profile}
+    ctx = {"mode": mode, "nodes": nodes, "gpu_count": gpu_count, "gpus": gpus, "gpu_profile": gpu_profile,
+           "node_free_memory": node_free_memory}
     b = BUILDERS[benchmark](values, ctx)
     if mode not in b["supported_modes"]:
         raise UserError(f"{benchmark} with this profile supports modes {', '.join(b['supported_modes'])}, not {mode}."
@@ -496,7 +537,8 @@ def _cmd_spec(args) -> int:
         if gpus and count > len(gpus):
             raise UserError(f"--gpus {count} but the node has {len(gpus)} GPU(s)")
     spec = build_spec(args.benchmark, os.path.basename(path)[:-4], values, args.mode,
-                      [n for n in args.nodes.split(",") if n], count, gpus, root, args.run_id)
+                      [n for n in args.nodes.split(",") if n], count, gpus, root, args.run_id,
+                      int(args.node_free_memory or 0))
     if spec["needs_gpu"] and spec["gpu_count"] < 1:
         raise UserError("no GPUs available for this run (check --gpus and the node)")
     text = json.dumps(spec, indent=2)
@@ -525,6 +567,7 @@ def register(sub) -> None:
     p.add_argument("--duration")
     p.add_argument("--set", action="append")
     p.add_argument("--run-id", default="")
+    p.add_argument("--node-free-memory", help="bytes of memory a new pod can still request (smallest node)")
     p.add_argument("--out")
     p.set_defaults(func=_cmd_spec)
     p = sub.add_parser("default-profile")
