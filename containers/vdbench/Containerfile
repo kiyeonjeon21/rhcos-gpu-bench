@@ -1,0 +1,38 @@
+# Oracle Vdbench, built from an archive YOU download from Oracle.
+#
+# Vdbench is distributed by Oracle under its own license terms and is not redistributed by this
+# repository. Put the zip you downloaded into containers/vdbench/dist/ (see the README there)
+# and build with:  ./bench images build vdbench
+# The resulting image is for internal use; do not push it to a public registry.
+#
+# A trimmed Java runtime (jlink) is bundled in the payload so Mode A can run Vdbench on an
+# RHCOS host, which has no Java, without installing anything on the host.
+
+ARG BUILD_IMAGE=registry.access.redhat.com/ubi9/ubi@sha256:7e9e550cff08de263c70e4808b5d93d3cc9efd371e23e5ef2700919896696609
+ARG RUNTIME_IMAGE=registry.access.redhat.com/ubi9/ubi-minimal@sha256:8f9823218c47955ba8bb32eb9840a3c0ee5c95a026f301cc96d041afa9fec411
+
+FROM ${BUILD_IMAGE} AS build
+ARG VDBENCH_ZIP=vdbench.zip
+ARG P=/opt/rhcos-gpu-bench/payload
+RUN dnf -y install java-17-openjdk-headless java-17-openjdk-jmods unzip && dnf clean all
+COPY dist/${VDBENCH_ZIP} /build/vdbench.zip
+RUN set -e; mkdir -p ${P}/vdbench ${P}/licenses \
+ && unzip -q /build/vdbench.zip -d ${P}/vdbench \
+ && test -f ${P}/vdbench/vdbench || { echo "zip does not contain a top-level 'vdbench' launcher" >&2; exit 1; } \
+ && chmod +x ${P}/vdbench/vdbench \
+ && jlink --add-modules java.base,java.logging,java.management,java.naming,java.rmi,java.xml,java.desktop,jdk.unsupported \
+      --strip-debug --no-man-pages --no-header-files --compress=2 --output ${P}/jre \
+ && sha256sum /build/vdbench.zip | awk '{printf "{\"benchmark\":\"vdbench\",\"archive_sha256\":\"%s\",\"java\":\"17 (jlink)\"}\n", $1}' > ${P}/VERSION.json \
+ && find ${P}/vdbench -maxdepth 1 -iname '*licen*' -exec cp {} ${P}/licenses/ \;
+
+FROM ${RUNTIME_IMAGE}
+ARG P=/opt/rhcos-gpu-bench/payload
+RUN microdnf -y install tar gzip procps-ng findutils && microdnf clean all
+COPY --from=build /opt/rhcos-gpu-bench /opt/rhcos-gpu-bench
+ENV JAVA_HOME=${P}/jre \
+    PATH=${P}/jre/bin:${P}/vdbench:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin \
+    HOME=/tmp
+LABEL org.opencontainers.image.title="rhcos-gpu-bench vdbench (internal use only)"
+USER 1001
+ENTRYPOINT []
+CMD ["vdbench", "-t"]

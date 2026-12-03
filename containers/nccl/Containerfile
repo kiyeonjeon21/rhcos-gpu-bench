@@ -1,0 +1,74 @@
+# nccl-tests (https://github.com/NVIDIA/nccl-tests, BSD-3-Clause) with NCCL, Open MPI and the
+# RDMA verbs library, packaged as a self-contained payload under /opt/rhcos-gpu-bench/payload.
+#
+# - Single-node runs use one process with -g <gpus> threads and need no MPI.
+# - Multi-node runs use Open MPI. The launcher reaches worker pods through `oc exec`
+#   (plm_rsh_agent), so no sshd runs and no SCC beyond restricted-v2 is needed for TCP.
+# - InfiniBand / RoCE use NCCL's built-in IB transport through libibverbs (rdma-core).
+# - AWS EFA needs the aws-ofi-nccl plugin and libfabric from the EFA installer. They are not
+#   built here; see docs/benchmarks.md (EFA is an unvalidated transport profile).
+
+ARG BUILD_IMAGE=nvcr.io/nvidia/cuda:12.9.1-devel-ubi9@sha256:2fc858685440ab84976792a1a2e0bd3065c3ed3b2b8208240be5b70e161935a3
+ARG RUNTIME_IMAGE=registry.access.redhat.com/ubi9/ubi-minimal@sha256:8f9823218c47955ba8bb32eb9840a3c0ee5c95a026f301cc96d041afa9fec411
+
+FROM ${BUILD_IMAGE} AS build
+ARG NCCL_VERSION=2.32.7-1+cuda12.9
+ARG OPENMPI_VERSION=5.0.11
+ARG OPENMPI_SHA256=e668a3c4acd50c41dc204c8a6dd98a611e0f26af89cf677577fa9be8a2698003
+ARG NCCL_TESTS_COMMIT=826b3e67e00e479cba37196806a5e310bf1adb20
+ARG NCCL_TESTS_SHA256=98a5e51a3b02f570afc5ac9e391befa641766d96dde55182faef63a7acbe2164
+ARG CUDA_ARCHS="75 80 86 89 90 100 103 120"
+ARG P=/opt/rhcos-gpu-bench/payload
+
+RUN dnf -y install gcc-c++ make bzip2 perl rdma-core-devel libibverbs \
+      "libnccl-${NCCL_VERSION}" "libnccl-devel-${NCCL_VERSION}" \
+ && dnf clean all
+
+# Open MPI, relocatable (OPAL_PREFIX) so the same tree works in the image and when Mode A copies
+# the payload to /var/tmp on a host.
+WORKDIR /build/ompi
+RUN curl -fsSL -o ompi.tar.bz2 "https://download.open-mpi.org/release/open-mpi/v${OPENMPI_VERSION%.*}/openmpi-${OPENMPI_VERSION}.tar.bz2" \
+ && echo "${OPENMPI_SHA256}  ompi.tar.bz2" | sha256sum -c - \
+ && tar -xjf ompi.tar.bz2 --strip-components=1 && rm ompi.tar.bz2 \
+ && ./configure --prefix=${P}/openmpi --disable-mpi-fortran --disable-oshmem \
+      --with-cuda=/usr/local/cuda --enable-mca-no-build=btl-uct --disable-static --quiet \
+ && make -j"$(nproc)" >/dev/null && make install >/dev/null
+
+WORKDIR /build/nccl-tests
+RUN curl -fsSL -o t.tar.gz "https://github.com/NVIDIA/nccl-tests/archive/${NCCL_TESTS_COMMIT}.tar.gz" \
+ && echo "${NCCL_TESTS_SHA256}  t.tar.gz" | sha256sum -c - \
+ && tar -xzf t.tar.gz --strip-components=1 && rm t.tar.gz
+RUN gencode="" \
+ && for a in ${CUDA_ARCHS}; do gencode="$gencode -gencode=arch=compute_$a,code=sm_$a"; done \
+ && last="$(echo ${CUDA_ARCHS} | awk '{print $NF}')" \
+ && gencode="$gencode -gencode=arch=compute_$last,code=compute_$last" \
+ && make -j"$(nproc)" MPI=1 MPI_HOME=${P}/openmpi CUDA_HOME=/usr/local/cuda NCCL_HOME=/usr NVCC_GENCODE="$gencode" \
+ && mkdir -p ${P}/bin && cp build/*_perf ${P}/bin/
+
+RUN set -e; mkdir -p ${P}/lib ${P}/licenses \
+ && cp -L /usr/lib64/libnccl.so.2 ${P}/lib/ \
+ && cp -L /usr/local/cuda/lib64/libcudart.so.12 ${P}/lib/ \
+ && cp LICENSE.txt ${P}/licenses/nccl-tests.LICENSE \
+ && cp /build/ompi/LICENSE ${P}/licenses/openmpi.LICENSE \
+ && cp /usr/share/doc/libnccl*/LICENSE.txt ${P}/licenses/nccl.LICENSE 2>/dev/null || true \
+ && printf '{"benchmark":"nccl-tests","upstream":"https://github.com/NVIDIA/nccl-tests","commit":"%s","nccl":"%s","openmpi":"%s","cuda":"%s","archs":"%s"}\n' \
+      "${NCCL_TESTS_COMMIT}" "${NCCL_VERSION}" "${OPENMPI_VERSION}" "${CUDA_VERSION}" "${CUDA_ARCHS}" > ${P}/VERSION.json
+
+FROM ${RUNTIME_IMAGE}
+ARG P=/opt/rhcos-gpu-bench/payload
+# libibverbs (with its mlx5 and other providers) for InfiniBand/RoCE; hostname/procps for MPI launch.
+RUN microdnf -y install tar gzip procps-ng findutils hostname libibverbs && microdnf clean all
+COPY --from=build /opt/rhcos-gpu-bench /opt/rhcos-gpu-bench
+ENV NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility \
+    OPAL_PREFIX=${P}/openmpi \
+    LD_LIBRARY_PATH=${P}/lib:${P}/openmpi/lib \
+    PATH=${P}/bin:${P}/openmpi/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin \
+    OMPI_MCA_plm_rsh_agent=/opt/rhcos-gpu-bench/kubexec.sh \
+    HOME=/tmp
+LABEL org.opencontainers.image.title="rhcos-gpu-bench nccl-tests" \
+      org.opencontainers.image.source="https://github.com/NVIDIA/nccl-tests" \
+      org.opencontainers.image.licenses="BSD-3-Clause"
+USER 1001
+ENTRYPOINT []
+CMD ["all_reduce_perf", "-h"]

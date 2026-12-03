@@ -1,0 +1,52 @@
+# gpu-burn (https://github.com/wilicc/gpu-burn, BSD-2-Clause) built for every architecture this
+# toolkit targets, as a self-contained payload under /opt/rhcos-gpu-bench/payload so that
+# Mode A can copy it to a host without installing anything there.
+#
+# CUDA 12.9 is used rather than 13.x: it still targets sm_75 (T4) and runs on drivers back to
+# R525 through minor-version compatibility, while 12.9 is the first release with sm_103 (B300).
+# Device code is compiled to SASS per architecture plus PTX for the newest one, so no JIT is
+# needed on any listed GPU and newer GPUs still JIT from PTX.
+
+ARG BUILD_IMAGE=nvcr.io/nvidia/cuda:12.9.1-devel-ubi9@sha256:2fc858685440ab84976792a1a2e0bd3065c3ed3b2b8208240be5b70e161935a3
+ARG RUNTIME_IMAGE=registry.access.redhat.com/ubi9/ubi-minimal@sha256:8f9823218c47955ba8bb32eb9840a3c0ee5c95a026f301cc96d041afa9fec411
+
+FROM ${BUILD_IMAGE} AS build
+ARG GPU_BURN_COMMIT=0d19c94dcb2e9b6858b7586a4c327674cd67113b
+ARG GPU_BURN_SHA256=58a6f4673af294cf98ada99bc0860632182afde862718b05b0e0b7ba3b2bdad7
+ARG CUDA_ARCHS="75 80 86 89 90 100 103 120"
+RUN dnf -y install gcc-c++ make && dnf clean all
+WORKDIR /src
+RUN curl -fsSL -o gpu-burn.tar.gz "https://github.com/wilicc/gpu-burn/archive/${GPU_BURN_COMMIT}.tar.gz" \
+ && echo "${GPU_BURN_SHA256}  gpu-burn.tar.gz" | sha256sum -c - \
+ && tar -xzf gpu-burn.tar.gz --strip-components=1 \
+ && rm gpu-burn.tar.gz
+RUN gencode="" \
+ && for a in ${CUDA_ARCHS}; do gencode="$gencode -gencode arch=compute_$a,code=sm_$a"; done \
+ && last="$(echo ${CUDA_ARCHS} | awk '{print $NF}')" \
+ && gencode="$gencode -gencode arch=compute_$last,code=compute_$last" \
+ && make COMPUTE= NVCCFLAGS="$gencode" CUDAPATH=/usr/local/cuda
+RUN set -e; P=/opt/rhcos-gpu-bench/payload; mkdir -p $P/bin $P/lib $P/licenses \
+ && cp gpu_burn compare.fatbin $P/bin/ \
+ && for l in libcublas.so.12 libcublasLt.so.12 libcudart.so.12; do cp -L /usr/local/cuda/lib64/$l $P/lib/; done \
+ && cp LICENSE $P/licenses/gpu-burn.LICENSE \
+ && cp /usr/local/cuda/EULA.txt $P/licenses/CUDA-EULA.txt 2>/dev/null || true \
+ && printf '{"benchmark":"gpu-burn","upstream":"https://github.com/wilicc/gpu-burn","commit":"%s","cuda":"%s","archs":"%s"}\n' \
+      "${GPU_BURN_COMMIT}" "${CUDA_VERSION}" "${CUDA_ARCHS}" > $P/VERSION.json
+
+FROM ${RUNTIME_IMAGE}
+# tar: result collection streams files out with `oc exec ... tar`. procps: process inspection.
+RUN microdnf -y install tar gzip procps-ng findutils && microdnf clean all
+COPY --from=build /opt/rhcos-gpu-bench /opt/rhcos-gpu-bench
+# The NVIDIA container toolkit injects the driver (libcuda, nvidia-smi) for GPU containers.
+ENV NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility \
+    LD_LIBRARY_PATH=/opt/rhcos-gpu-bench/payload/lib \
+    PATH=/opt/rhcos-gpu-bench/payload/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin \
+    HOME=/tmp
+LABEL org.opencontainers.image.title="rhcos-gpu-bench gpu-burn" \
+      org.opencontainers.image.source="https://github.com/wilicc/gpu-burn" \
+      org.opencontainers.image.licenses="BSD-2-Clause"
+USER 1001
+WORKDIR /opt/rhcos-gpu-bench/payload/bin
+ENTRYPOINT []
+CMD ["gpu_burn", "-h"]
