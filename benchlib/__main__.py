@@ -23,6 +23,7 @@ COMMAND_MODULES = [
     "manifests",
     "parse",
     "runrecord",
+    "inventory",
 ]
 
 
