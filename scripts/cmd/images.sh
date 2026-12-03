@@ -89,8 +89,19 @@ _internal_registry() {
   oc get configmap default-ingress-cert -n openshift-config-managed -o jsonpath='{.data.ca-bundle\.crt}' >"$dir/certs/ca.crt"
   REGISTRY_CA_DIR="$dir/certs"
   REGISTRY_AUTHFILE="$dir/auth.json"
+  local user token
+  if token="$(oc whoami -t 2>/dev/null)" && [[ -n "$token" ]]; then
+    user="$(oc whoami | tr -d ':')"
+  else
+    # Certificate kubeconfigs (such as the installer's system:admin) carry no token. Use a
+    # one-hour token of the namespace's builder service account, which can push to this
+    # namespace only.
+    token="$(oc create token builder -n "$BENCH_NAMESPACE" --duration=1h)" && [[ -n "$token" ]] \
+      || die "no registry token: the kubeconfig has none and 'oc create token builder -n $BENCH_NAMESPACE' failed"
+    user=builder
+  fi
   (umask 077 && printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$host" \
-    "$(printf '%s:%s' "$(oc whoami | tr -d ':')" "$(oc whoami -t)" | base64 | tr -d '\n')" >"$REGISTRY_AUTHFILE")
+    "$(printf '%s:%s' "$user" "$token" | base64 | tr -d '\n')" >"$REGISTRY_AUTHFILE")
   INTERNAL_PUSH_HOST="$host"
   REGISTRY="$host/$BENCH_NAMESPACE"
   # Pods pull through the service name, not the route.

@@ -73,8 +73,16 @@ cmd_operators() {
       oc get clusterpolicy -o name 2>/dev/null | grep -q . \
         || olm_apply_example "$GPU_OPERATOR_NAMESPACE" "$csv" ClusterPolicy
 
-      local gpu_nodes
-      gpu_nodes="$(oc get nodes -l feature.node.kubernetes.io/pci-10de.present=true -o name 2>/dev/null | wc -l | tr -d ' ')"
+      # NFD labels a node a minute or two after it joins (or after NFD itself starts), so give it
+      # that long before concluding there is no GPU node.
+      local gpu_nodes waited=0
+      while :; do
+        gpu_nodes="$(oc get nodes -l feature.node.kubernetes.io/pci-10de.present=true -o name 2>/dev/null | wc -l | tr -d ' ')"
+        ((gpu_nodes == 0 && waited < 180)) || break
+        ((waited > 0)) || info "waiting up to 3 min for NFD to label GPU nodes"
+        sleep 10
+        waited=$((waited + 10))
+      done
       if ((gpu_nodes == 0)); then
         warn "no node carries feature.node.kubernetes.io/pci-10de.present=true yet"
         info "on a GPU-less cluster this is expected; otherwise check NFD worker pods tolerate the GPU node taints"

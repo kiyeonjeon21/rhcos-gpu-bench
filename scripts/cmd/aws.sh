@@ -336,7 +336,11 @@ _wait_gpu_machines() {
   done
   oc wait --for=condition=Ready node -l rhcos-gpu-bench.io/gpu=true --timeout=15m >/dev/null && ok "GPU node(s) Ready"
   oc get nodes -l rhcos-gpu-bench.io/gpu=true -o wide | sed 's/^/  /'
-  info "next: ./bench operators install  (NFD + GPU Operator), then ./bench inventory"
+  if oc get clusterpolicy -o name 2>/dev/null | grep -q .; then
+    info "next: wait for the driver (./bench operators status), then ./bench inventory"
+  else
+    info "next: ./bench operators install  (NFD + GPU Operator), then ./bench inventory"
+  fi
 }
 
 _aws_remove_gpu() {
