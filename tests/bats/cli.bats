@@ -109,6 +109,16 @@ bench() { "$ROOT/bench" "$@"; }
   [ "$status" -eq 0 ]
 }
 
+@test "smoke runs its three checks (dry run)" {
+  export IMAGE_NCCL="registry.example/rgb/nccl@sha256:$(printf '%064d' 0)"
+  export IMAGE_DCGM="registry.example/rgb/dcgm@sha256:$(printf '%064d' 0)"
+  run bench smoke --node n1 --dry-run --out "$OUT"
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"command not found"* ]]
+  [ "$(ls -d "$OUT"/*-gpu-burn-* "$OUT"/*-nccl-* "$OUT"/*-dcgm-* | wc -l)" -eq 3 ]
+}
+
 @test "HPL is refused in host mode" {
   run bench run hpl --node n1 --mode host --dry-run --out "$OUT"
   [ "$status" -ne 0 ]

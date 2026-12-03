@@ -5,6 +5,10 @@
 # level 1 (software/deployment checks). Each is a separate run with its own result directory.
 # Nothing here is sustained load, so no --approve-load is needed; the GPU-idle gate still applies.
 
+# bench_run lives with the run command; the dispatcher only sources the invoked command's file.
+# shellcheck source=scripts/cmd/run.sh
+source "$BENCH_ROOT/scripts/cmd/run.sh"
+
 cmd_smoke() {
   parse_flags "$@"
   reject_flags --profile --duration --approve-load
