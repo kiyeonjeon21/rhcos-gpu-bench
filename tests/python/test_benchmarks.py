@@ -225,5 +225,30 @@ class DcgmParams(unittest.TestCase):
         self.assertEqual(s["notes"], [])
 
 
+class HplDeviceReserve(unittest.TestCase):
+    """1x L4: N=48128 (80% of 22.5 GiB) failed in cudaMalloc; HPL took ~9 GiB beyond the matrix."""
+
+    def test_full_profile_leaves_room_for_hpl(self):
+        s = spec("hpl", {"HPL_MEM_FRACTION": "0.8"})
+        n, mem = s["hpl"]["N"], 23034 * (1 << 20)
+        self.assertLess(n, 48128)
+        self.assertLessEqual(n * n * 8 + b.HPL_DEVICE_RESERVE_GIB * (1 << 30), mem)
+        self.assertTrue(any("N lowered" in x for x in s["notes"]))
+
+    def test_smoke_fraction_is_unchanged(self):
+        s = spec("hpl", {"HPL_MEM_FRACTION": "0.1"})
+        self.assertEqual(s["hpl"]["N"], 16384)  # ran on the L4 lab: 393 Gflop/s, residual passed
+        self.assertEqual(s["notes"], [])
+
+    def test_explicit_n_over_the_cap_is_refused(self):
+        with self.assertRaises(UserError):
+            spec("hpl", {"HPL_N": "48128"})
+
+    def test_large_gpus_are_bound_by_the_fraction(self):
+        big = gpus(8, name="NVIDIA B300", mib=275040, cc="10.3")
+        s = spec("hpl", {"HPL_MEM_FRACTION": "0.8"}, count=8, gpu_list=big)
+        self.assertEqual(s["notes"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

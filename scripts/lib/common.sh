@@ -51,6 +51,18 @@ require_cmds() {
 
 # Bash 4.4+ is needed for mapfile, case conversion and empty arrays under `set -u`.
 # RHEL 9 ships 5.1; macOS ships 3.2.
+# Long commands (cluster install, benchmark runs) are driven from this machine. A laptop that
+# idle-sleeps freezes them mid-run: on the first lab run a sleeping Mac stalled oc calls for 15 to
+# 86 minutes while the GPU node's deadline ran out. On macOS, hold an idle-sleep assertion until
+# this process exits. Closing the lid still sleeps the machine; use a bastion for unattended runs.
+keep_awake() {
+  [[ -z "${_BENCH_AWAKE:-}" ]] || return 0
+  _BENCH_AWAKE=1
+  [[ "$(uname -s)" == Darwin ]] && command -v caffeinate >/dev/null 2>&1 || return 0
+  caffeinate -i -w "$$" >/dev/null 2>&1 &
+  disown 2>/dev/null || true
+}
+
 require_bash4() {
   ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4))) || die "bash >= 4.4 is required (this is $BASH_VERSION).
   On macOS: brew install bash, then run ./bench again (it uses '/usr/bin/env bash')."

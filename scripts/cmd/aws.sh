@@ -586,11 +586,11 @@ cmd_aws() {
   parse_flags "$@"
   case "${POSITIONAL[0]:-}" in
     plan) _aws_plan ;;
-    create) _aws_create ;;
+    create) keep_awake && _aws_create ;;
     status) _aws_status ;;
-    add-gpu) _aws_add_gpu ;;
+    add-gpu) keep_awake && _aws_add_gpu ;;
     remove-gpu) _aws_remove_gpu ;;
-    destroy) _aws_destroy ;;
+    destroy) keep_awake && _aws_destroy ;;
     verify-clean) _aws_verify_clean ;;
     sweep) _aws_sweep ;;
     watchdog) _aws_watchdog ;;

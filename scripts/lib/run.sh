@@ -185,7 +185,14 @@ run_mode_job() {
       oc exec -n "$BENCH_NAMESPACE" "${w#pod/}" -- touch /tmp/.stop >/dev/null 2>&1 || true
     done
   fi
-  oc wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$pod" -n "$BENCH_NAMESPACE" --timeout=120s >/dev/null 2>&1 || true
+  # Let the pod reach a terminal phase (it exits once .collected exists), whether it passed or not.
+  local waited=0
+  while ((waited < 120)); do
+    phase="$(oc get pod "$pod" -n "$BENCH_NAMESPACE" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    [[ "$phase" == Succeeded || "$phase" == Failed || -z "$phase" ]] && break
+    sleep 2
+    waited=$((waited + 2))
+  done
   oc get pod "$pod" -n "$BENCH_NAMESPACE" -o json >"$RUN_DIR/pod.json" 2>/dev/null || true
 }
 

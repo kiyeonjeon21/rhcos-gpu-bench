@@ -39,8 +39,14 @@ Profiles marked `sustained` need `--approve-load`.
 ## HPL and HPL-MxP
 
 - Run through NVIDIA's `hpl.sh` and `hpl-mxp.sh` from the pinned NGC image, one MPI rank per GPU.
-- Problem size: `HPL_MEM_FRACTION` of total GPU memory (0.10 smoke, 0.80 full), rounded down to a multiple of NB.
-  `HPL_N` sets N explicitly (it must still fit in 95 % of GPU memory).
+- Problem size: the FP64 matrix takes `HPL_MEM_FRACTION` of total GPU memory (0.10 smoke, 0.80 full), rounded down to a multiple of NB.
+  `HPL_N` sets N explicitly.
+- HPL needs device memory of its own besides the matrix.
+  On an L4 it reported 4.6 to 5.4 GiB of "System" memory and 3.5 to 4.2 GiB of buffers beyond the matrix, and N=48128 (80 % of 22.5 GiB) failed in `cudaMalloc`.
+  The matrix is therefore also capped at GPU memory minus `HPL_DEVICE_RESERVE_GIB` (default 10) per GPU; when the cap lowers N, the run says so in its notes.
+  On 80 GB and larger GPUs the fraction is the tighter limit.
+- HPL-MxP keeps the FP64 matrix in host memory (with NVIDIA's default `--Anq-device 0`; at N=16384 it reported 2.0 GB of host memory).
+  The pod requests the node's share of the matrix plus 3 GiB, the run lowers N to what a pod can still request on the node (allocatable minus the requests of running pods), and an explicit `HPL_N` that does not fit is refused.
 - NB: `HPL_NB=auto` picks 1024 for native FP64, 4096 for FP64 emulation and 2048 for HPL-MxP, the values in NVIDIA's sample inputs.
 - P x Q: the most square grid with P <= Q (P >= Q for Ozaki-II emulation, as NVIDIA documents).
 - Native FP64 and emulated FP64 are separate result classes (`hpl-fp64-native`, `hpl-fp64-emulated-ozaki1|2`).
@@ -56,6 +62,9 @@ Profiles marked `sustained` need `--approve-load`.
 - All GPUs on the node are allocated to the pod: `dcgmi diag` needs the GPUs to itself, and the scheduler keeps other GPU pods off them.
 - Starts its own host engine in the pod and runs `dcgmi diag -r <level> -j`.
 - Levels 3 and 4 are intrusive (full power and thermal load for tens of minutes) and need `--approve-load`.
+- `--set DCGM_PARAMS=test.parameter=value[;...]` passes test parameters (`dcgmi diag -p`) and is recorded as a note.
+  Example: AWS g6 attaches each L4 with a PCIe Gen4 x8 link while DCGM's `pcie` test expects x16 (measured 13.2 GB/s each way, consistent with x8), so `pcie` fails there by default; `DCGM_PARAMS=pcie.min_pci_width=8` is meant to accept the platform's width (the parameter name comes from DCGM's own warning; this override has not yet been run on the lab).
+  Relaxing a threshold is a decision about the platform, not a fix: keep the default on hardware that should link at x16.
 - Runs unprivileged by default.
   If DCGM needs more on your platform, `./bench setup privileged-diag` and `--set DCGM_PRIVILEGED=1` run it privileged, and the run record says so.
 

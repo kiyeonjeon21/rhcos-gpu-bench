@@ -115,6 +115,8 @@ def process_grid(n: int, p_ge_q: bool = False) -> tuple:
     return (q, p) if p_ge_q else (p, q)
 
 
+# Device memory NVIDIA HPL needs per GPU beyond the matrix (measured on L4: 8.2-9.6 GiB).
+HPL_DEVICE_RESERVE_GIB = 10.0
 # Host memory HPL-MxP needs beyond its FP64 matrix: CUDA, MPI and UCX buffers.
 HPL_MXP_HOST_HEADROOM = 3 << 30
 
@@ -280,13 +282,31 @@ def _hpl_common(values, ctx, mxp: bool):
             raise UserError(f"HPL_N={n} must be at least NB ({nb}) and its matrix must fit in 95% of GPU memory")
     else:
         n = hpl_problem_size(total, _float(values, "HPL_MEM_FRACTION", 0.8), nb)
+    notes = []
+    if not mxp:
+        # Besides the matrix, NVIDIA HPL takes device memory for itself: on an L4 (22.5 GiB) it
+        # reported System 4.6-5.4 GiB plus 3.5-4.2 GiB of HPL buffers beyond the matrix, and
+        # N=48128 (17.3 GiB matrix) failed in cudaMalloc. Cap the matrix at memory minus a reserve.
+        reserve = _float(values, "HPL_DEVICE_RESERVE_GIB", HPL_DEVICE_RESERVE_GIB) * (1 << 30)
+        gpu_mem = [g["memory_mib"] * (1 << 20) for g in gpus[: ctx["gpu_count"]]] * max(1, len(ctx["nodes"]))
+        cap_bytes = sum(max(0.0, m - reserve) for m in gpu_mem)
+        cap = int(math.sqrt(cap_bytes / 8))
+        cap -= cap % nb
+        if n > cap:
+            if values.get("HPL_N"):
+                raise UserError(f"HPL_N={n}: its matrix plus HPL's own device memory "
+                                f"({_gib(reserve)} GiB per GPU) does not fit; largest N that fits: {cap}")
+            if cap < nb * 4:
+                raise UserError("GPU memory too small for HPL after its own device memory reserve")
+            notes.append(f"N lowered from {n} to {cap}: HPL needs about {_gib(reserve)} GiB of device memory "
+                         "per GPU besides the matrix")
+            n = cap
     affinity = ":".join(str(i) for i in range(ctx["gpu_count"]))
     # Inside the NGC image, hpl.sh / hpl-mxp.sh pick each local rank's GPU from --gpu-affinity.
     launch = f"mpirun --bind-to none -np {n_gpu}"
     env = {}
     files = {}
     memory = ""
-    notes = []
     if mxp:
         # With the default --Anq-device 0, HPL-MxP keeps the FP64 matrix in host memory: on 1x L4,
         # N=16384 (2 GiB matrix) reported "host memory consumption MAX = 2.001 GB". The pod requests

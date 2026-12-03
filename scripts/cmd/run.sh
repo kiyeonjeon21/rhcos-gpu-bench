@@ -40,6 +40,7 @@ bench_run() {
   need_cluster
   ensure_onboarded
   [[ -n "$OPT_NODE" ]] || die "--node is required. Benchmarks never pick a node for you."
+  keep_awake
   local nodes=() n
   IFS=',' read -r -a nodes <<<"$OPT_NODE"
   for n in "${nodes[@]}"; do oc get node "$n" >/dev/null 2>&1 || die "node not found: $n"; done
