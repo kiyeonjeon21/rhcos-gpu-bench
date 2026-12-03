@@ -3,6 +3,7 @@ sanitize, offline and report."""
 
 import json
 import os
+import pathlib
 import shutil
 import tarfile
 import tempfile
@@ -221,6 +222,27 @@ class Dispatcher(unittest.TestCase):
         have = {m.name for m in pkgutil.iter_modules(benchlib.__path__)
                 if hasattr(__import__(f"benchlib.{m.name}", fromlist=["register"]), "register")}
         self.assertEqual(have, set(COMMAND_MODULES))
+
+class TemplateCallSites(unittest.TestCase):
+    """Every placeholder in a template must be passed by the script that renders it.
+
+    Unit tests of the renderer cannot catch a template/script mismatch; this reads the real call
+    sites, so a new placeholder (or a stray one in a comment) fails here instead of at `aws plan`.
+    """
+
+    def test_render_template_calls_pass_every_placeholder(self):
+        import re
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        calls = 0
+        for script in pathlib.Path(root, "scripts").rglob("*.sh"):
+            text = script.read_text().replace("\\\n", " ")
+            for m in re.finditer(r'render-template "\$BENCH_ROOT/([^"]+)"([^>\n]*)', text):
+                calls += 1
+                passed = set(re.findall(r"--env (\w+)", m.group(2)))
+                placeholders = set(re.findall(r"\$\{([A-Z][A-Z0-9_]*)\}", pathlib.Path(root, m.group(1)).read_text()))
+                self.assertEqual(placeholders - passed, set(), f"{script.name}: {m.group(1)}")
+        self.assertGreaterEqual(calls, 5)
+
 
 if __name__ == "__main__":
     unittest.main()

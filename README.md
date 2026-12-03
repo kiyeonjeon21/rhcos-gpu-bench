@@ -20,7 +20,7 @@ On the machine that runs `./bench` (a laptop or a RHEL 9 bastion):
 - `skopeo` for pushing images and bundles; `podman` or `docker` with buildx for building images.
 - For the AWS lab: `aws` CLI v2, `openshift-install` (`./bench tools fetch` downloads pinned, checksum-verified `oc` and `openshift-install` into `./bin`).
 
-On the cluster: OpenShift 4.18 or newer (4.18 is the tested target), NFD and the NVIDIA GPU Operator 26.7.x (`./bench operators install` installs both through OLM).
+On the cluster: OpenShift 4.18 or newer on RHCOS 9 (the AWS lab uses 4.20), NFD and the NVIDIA GPU Operator 26.7.x (`./bench operators install` installs both through OLM).
 
 ## Quick start on an existing cluster
 

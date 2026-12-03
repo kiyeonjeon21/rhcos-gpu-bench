@@ -1,5 +1,5 @@
 # Rendered by `./bench aws plan` into clusters/<name>/install-config.yaml.
-# Values come from .env and profiles/aws/<profile>.env. Unresolved ${VARS} abort rendering.
+# Values come from .env and profiles/aws/<profile>.env. Any placeholder without a value aborts rendering.
 apiVersion: v1
 baseDomain: ${BASE_DOMAIN}
 metadata:

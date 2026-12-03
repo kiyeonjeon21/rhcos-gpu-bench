@@ -202,7 +202,7 @@ load_env() {
     set +a
   fi
   : "${BENCH_NAMESPACE:=rhcos-gpu-bench}"
-  : "${OCP_VERSION:=4.18.56}"
+  : "${OCP_VERSION:=4.20.46}"
   : "${CLUSTER_PROFILE:=minimal}"
   : "${GPU_INSTANCE_TYPE:=g6.xlarge}"
   : "${GPU_VOLUME_SIZE:=150}"

@@ -46,6 +46,13 @@ Open: the exact default/recommended driver per 26.7.x patch release (the publish
 - The installer's tested AWS instance list for 4.18 contains no GPU families [confirmed: [tested_instance_types_x86_64.md](https://raw.githubusercontent.com/openshift/installer/release-4.18/docs/user/aws/tested_instance_types_x86_64.md)].
   GPU nodes are added after install through a MachineSet, which is how NVIDIA documents it.
 
+### 4.20 for the AWS lab
+
+- The AWS lab uses 4.20 instead of 4.18: 4.18's maintenance phase ended on 2026-08-25 and its EUS Term 1 ends on 2027-02-25, while 4.20 is a newer even-numbered (EUS) release on the same RHEL 9 based RHCOS, certified for GPU Operator 26.7.x.
+- `stable-4.20` on mirror.openshift.com pointed to 4.20.46 (created 2026-11-05) on 2026-12-04 [verified here].
+- 4.20 maintenance support runs to 2027-04-21 [secondary: endoflife.date]; its EUS end date was not checked.
+- Nothing in the toolkit depends on 4.18 specifically; on-prem 4.18 clusters are supported targets.
+
 ## 3. How the driver reaches the host (Mode A)
 
 - The driver DaemonSet is privileged and mounts `/run/nvidia` with bidirectional propagation [confirmed: [operator asset](https://raw.githubusercontent.com/NVIDIA/gpu-operator/main/assets/state-driver/0500_daemonset.yaml)].
@@ -187,6 +194,9 @@ Within a cluster, RHCOS image layering and Red Hat's precompiled driver images a
 ## 13. Build-time facts
 
 - UBI 9 repositories provide gcc-c++, make, git, java-17/21, libibverbs and rdma-core-devel, but not openmpi, hwloc or the `rdma-core` runtime package; `libibverbs` carries the providers [verified here: image builds].
+- NCCL 2.32 is licensed mostly under Apache-2.0, with some parts keeping their original BSD license; nccl-tests is BSD-3-Clause [verified here: `/usr/share/doc/libnccl/LICENSE.txt` in the build image].
+  The CUDA runtime EULA ships as `/usr/share/licenses/cuda-cudart-12-9/LICENSE` in the `cuda:12.9.1-devel-ubi9` image, not as `/usr/local/cuda/EULA.txt` [verified here].
+  Both are copied into each payload's `licenses/` directory.
 - Open MPI 5.0.11 source sha256 `e668a3c4acd50c41dc204c8a6dd98a611e0f26af89cf677577fa9be8a2698003` matches the value published by open-mpi.org [verified here].
 - CUDA 12.9 binaries run on the CUDA 13 drivers that GPU Operator 26.7.x installs (driver backward compatibility) [inferred from CUDA's compatibility policy; to be confirmed on AWS].
 
