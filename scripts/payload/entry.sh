@@ -56,6 +56,8 @@ if [ "$HAVE_SMI" = 1 ] && [ "$INTERVAL" != 0 ]; then
     clocks_event_reasons.hw_thermal_slowdown clocks_event_reasons.sw_thermal_slowdown \
     ecc.errors.corrected.volatile.total ecc.errors.uncorrected.volatile.total \
     pcie.link.gen.current pcie.link.width.current; do
+    # The old throttle name is an alias of the new event name on current drivers: query one.
+    case "$f,$fields," in clocks_throttle_reasons.active,*clocks_event_reasons.active,*) continue ;; esac
     if "$SMI" --query-gpu="$f" --format=csv,noheader >/dev/null 2>&1; then
       fields="${fields:+$fields,}$f"
     fi

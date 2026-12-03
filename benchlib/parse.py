@@ -96,6 +96,10 @@ def _num(tok: str):
         return None
 
 
+# One "#  Rank  N Group ..." line per rank in the nccl-tests header.
+_NCCL_RANK = re.compile(r"^#\s+Rank\s+\d+\s+Group", re.M)
+
+
 def parse_nccl(stdout: str) -> dict:
     sections = []
     marks = list(_NCCL_OP.finditer(stdout))
@@ -133,7 +137,7 @@ def parse_nccl(stdout: str) -> dict:
             "rows": rows,
             "avg_busbw_gbs": float(avg.group(1)) if avg else None,
             "peak_busbw_gbs": peak["oop_busbw_gbs"] if peak else None,
-            "peak_algbw_gbs": peak["oop_algbw_gbs"] if peak else None,
+            "peak_algbw_gbs": max((r["oop_algbw_gbs"] or 0 for r in rows), default=None) if rows else None,
             "peak_at_bytes": peak["size_bytes"] if peak else None,
             "wrong_values": wrong,
             "out_of_bounds": int(oob.group(1)) if oob else None,
@@ -141,12 +145,22 @@ def parse_nccl(stdout: str) -> dict:
         }
     all_ok = bool(ops) and all(o["rows"] for o in ops.values())
     first = next(iter(ops.values()), {})
+    op = next(iter(ops), "-")
+    # nccl-tests prints one "#  Rank" line per GPU in each collective's header; count one header.
+    ranks = len(_NCCL_RANK.findall(sections[0][1])) or None
+    if ranks == 1:
+        # Bus bandwidth is 0 by definition with one rank (no data crosses between GPUs); the
+        # algorithm bandwidth still shows that NCCL ran on the GPU.
+        headline = {"name": f"peak algorithm bandwidth ({op}, 1 GPU: no inter-GPU traffic)",
+                    "value": first.get("peak_algbw_gbs"), "unit": "GB/s"}
+    else:
+        headline = {"name": f"peak bus bandwidth ({op})", "value": first.get("peak_busbw_gbs"), "unit": "GB/s"}
     return {
         "parse_ok": all_ok,
         "passed": all_ok and all(o["wrong_values"] == 0 and (o["out_of_bounds"] in (0, None)) for o in ops.values()),
+        "ranks": ranks,
         "ops": ops,
-        "headline": {"name": f"peak bus bandwidth ({next(iter(ops), '-')})",
-                     "value": first.get("peak_busbw_gbs"), "unit": "GB/s"},
+        "headline": headline,
     }
 
 
@@ -292,6 +306,10 @@ EVENT_REASON_BITS = {
 }
 
 
+HEADER_ALIASES = {"clocks.current.sm": "clocks.sm", "clocks.current.memory": "clocks.mem",
+                  "clocks.current.graphics": "clocks.gr"}
+
+
 def summarize_telemetry(csv_text: str) -> dict:
     reader = csv.reader(io.StringIO(csv_text))
     header = None
@@ -300,7 +318,9 @@ def summarize_telemetry(csv_text: str) -> dict:
         if not row:
             continue
         if header is None:
-            header = [h.strip().split(" [")[0] for h in row]
+            # nvidia-smi prints some columns under other names than the query field
+            # (clocks.sm -> "clocks.current.sm [MHz]"); map them back to the query names.
+            header = [HEADER_ALIASES.get(h.strip().split(" [")[0], h.strip().split(" [")[0]) for h in row]
             continue
         rec = dict(zip(header, (c.strip() for c in row)))
         idx = rec.get("index")

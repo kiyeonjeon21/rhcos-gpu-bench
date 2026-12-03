@@ -29,6 +29,14 @@ def toolkit_version(root: str) -> str:
     return f"{__version__}+{rev}" if rev else __version__
 
 
+def _admitted_scc(run_dir: str):
+    try:
+        with open(os.path.join(run_dir, "pod.json"), encoding="utf-8") as fh:
+            return (json.load(fh).get("metadata", {}).get("annotations") or {}).get("openshift.io/scc")
+    except (OSError, ValueError):
+        return None
+
+
 def finalize(run_dir: str, args) -> dict:
     spec = json.loads(_read(os.path.join(run_dir, "run-spec.json"), "{}"))
     raw = os.path.join(run_dir, "raw")
@@ -77,6 +85,8 @@ def finalize(run_dir: str, args) -> dict:
         "timeout_s": spec.get("timeout"),
         "load": spec.get("load"),
         "security": spec.get("security"),
+        # What the cluster actually admitted the pod under (Mode C), not only what was requested.
+        "admitted_scc": _admitted_scc(run_dir),
         "security_deviations": args.security_deviation or [],
         "storage": spec.get("storage"),
         "started_at": _read(os.path.join(raw, "started_at")) or None,

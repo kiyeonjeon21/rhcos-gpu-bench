@@ -15,6 +15,7 @@ import json
 import os
 import time
 
+from . import parse
 from .errors import UserError
 
 STATUS_ORDER = ("passed", "failed", "timeout", "unparsed", "error")
@@ -224,7 +225,7 @@ def _telemetry_series(run_dir: str, key: str) -> list:
         if not row:
             continue
         if header is None:
-            header = [c.strip().split(" [")[0] for c in row]
+            header = [parse.HEADER_ALIASES.get(c.strip().split(" [")[0], c.strip().split(" [")[0]) for c in row]
             continue
         rec = dict(zip(header, (c.strip() for c in row)))
         try:
@@ -297,7 +298,8 @@ def to_html(table: list, runs: list, title: str) -> str:
             ("Image", run.get("image")), ("Image digest", run.get("image_digest") or "-"),
             ("Command", run.get("command")), ("Started", run.get("started_at")),
             ("Duration", f"{row['duration_s']} s" if row["duration_s"] is not None else "-"),
-            ("Security", run.get("security")), ("Deviations", row["security_deviations"] or "none"),
+            ("Security", f"{run.get('security')} (admitted SCC: {run.get('admitted_scc')})" if run.get("admitted_scc")
+             else run.get("security")), ("Deviations", row["security_deviations"] or "none"),
             ("Notes", "; ".join(run.get("notes") or []) or "none"), ("Toolkit", run.get("toolkit_version")),
         ]
         dl = "".join(f"<dt>{e(k)}</dt><dd>{'<code>' + e(str(v)) + '</code>' if k in ('Command', 'Image', 'Image digest') else e(str(v))}</dd>"

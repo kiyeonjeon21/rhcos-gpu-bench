@@ -42,7 +42,8 @@ SECRET_PATTERNS = [
     (re.compile(r"\b(AKIA|ASIA)[A-Z0-9]{16}\b"), "[REDACTED-AWS-KEY-ID]"),
     (re.compile(r"(?i)(aws_secret_access_key\s*[=:]\s*)\S+"), r"\1[REDACTED]"),
     (re.compile(r'("auth"\s*:\s*")[A-Za-z0-9+/=]{16,}(")'), r"\1[REDACTED]\2"),
-    (re.compile(r"(?i)((?:password|passwd|secret|token)\s*[=:]\s*)\S+"), r"\1[REDACTED]"),
+    # Not preceded by a letter: "api_token: x" is a credential, "automountServiceAccountToken: false" is not.
+    (re.compile(r"(?i)(?<![A-Za-z])((?:password|passwd|secret|token)\s*[=:]\s*)\S+"), r"\1[REDACTED]"),
 ]
 
 IPV4 = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])")
@@ -95,7 +96,13 @@ class Sanitizer:
         nodes += list((run_or_inventory.get("gpu_nodes") or {}).keys())
         for n in nodes:
             if n and ("literal", n) not in self.map:
-                self.add_literal(n, self._placeholder("node", n))
+                ph = self._placeholder("node", n)
+                self.add_literal(n, ph)
+                # Run IDs and directory names carry the short host name; on AWS it encodes the
+                # node's private IP (ip-10-0-20-170). Map it to the same placeholder.
+                short = n.split(".", 1)[0]
+                if short != n:
+                    self.add_literal(short, ph)
 
     def text(self, s: str) -> str:
         for rx, repl in SECRET_PATTERNS:

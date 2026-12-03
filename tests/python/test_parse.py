@@ -119,5 +119,41 @@ class SmiHealth(unittest.TestCase):
         self.assertEqual(parse.health_delta(before, after)["GPU-1"]["ecc_delta"], {"volatile_sram_correctable": 3})
 
 
+
+class Captured(unittest.TestCase):
+    """Real output from the first lab run: 1x L4, OCP 4.20.46, driver 595.91.07, Mode C (sanitized)."""
+
+    def test_gpu_burn(self):
+        m = parse.parse_gpu_burn(fixture("outputs", "captured-gpu-burn-l4x1-smoke.log"))
+        self.assertTrue(m["parse_ok"])
+        self.assertTrue(m["passed"])
+        self.assertGreater(m["headline"]["value"], 1000)
+
+    def test_nccl_single_rank_uses_algorithm_bandwidth(self):
+        m = parse.parse_nccl(fixture("outputs", "captured-nccl-l4x1-smoke.log"))
+        self.assertTrue(m["passed"])
+        self.assertEqual(m["ranks"], 1)
+        self.assertIn("algorithm bandwidth", m["headline"]["name"])
+        self.assertGreater(m["headline"]["value"], 0)
+
+    def test_nccl_multi_rank_uses_bus_bandwidth(self):
+        m = parse.parse_nccl(fixture("outputs", "synthetic-nccl-4gpu.log"))
+        self.assertEqual(m["ranks"], 4)
+        self.assertIn("bus bandwidth", m["headline"]["name"])
+
+    def test_dcgm(self):
+        m = parse.parse_dcgm(fixture("outputs", "captured-dcgm-r1-l4.json"))
+        self.assertTrue(m["passed"])
+        self.assertEqual(m["headline"]["value"], "1/1")
+
+    def test_telemetry_maps_renamed_columns(self):
+        # nvidia-smi prints clocks.sm as "clocks.current.sm [MHz]".
+        t = parse.summarize_telemetry(fixture("outputs", "captured-telemetry-l4x1-gpu-burn.csv"))
+        stats = t["gpus"]["0"]["stats"]
+        self.assertIn("clocks.sm", stats)
+        self.assertGreater(stats["clocks.sm"]["max"], 1000)
+        self.assertIn("sw_power_cap", t["gpus"]["0"]["clock_event_reason_samples"])
+
+
 if __name__ == "__main__":
     unittest.main()

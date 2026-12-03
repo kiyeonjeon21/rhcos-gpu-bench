@@ -125,6 +125,14 @@ class Sanitize(unittest.TestCase):
         self.assertIn('user: "kubeadmin"', out)
         self.assertEqual(sanitize.mask_secrets("INFO Install complete!\n"), "INFO Install complete!\n")
 
+    def test_short_node_name_and_setting_names(self):
+        san = sanitize.Sanitizer("salt")
+        san.learn({"nodes": ["ip-10-0-20-170.ec2.internal"], "cluster": {}})
+        out = san.text("run 20261203T175219Z-gpu-burn-job-ip-10-0-20-170 on ip-10-0-20-170.ec2.internal")
+        self.assertNotIn("ip-10-0-20-170", out)
+        self.assertEqual(san.text("automountServiceAccountToken: false"), "automountServiceAccountToken: false")
+        self.assertIn("[REDACTED]", san.text("api_token: abcdef123456"))
+
     def test_export_round_trip(self):
         with tempfile.TemporaryDirectory() as d:
             run = os.path.join(d, "20261204T000000Z-gpu-burn-job-ip-10-0-1-23")

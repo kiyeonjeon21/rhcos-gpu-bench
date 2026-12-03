@@ -1,0 +1,158 @@
+GPU 0: NVIDIA L4 (UUID: GPU-b95a158d-d154-7f2d-0d58-c5241193d2b6)
+Using compare file: compare.fatbin
+Burning for 30 seconds.
+
+13.3%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 35 C 
+	Summary at:   Thu Dec  3 17:52:53 UTC 2026
+
+
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 35 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 35 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 35 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 35 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 35 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 35 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 35 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 35 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 35 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 35 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 44 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 44 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 44 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 44 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 44 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 44 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 44 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 44 C 
+16.7%  proc'd: 41 (11076 Gflop/s)   errors: 0   temps: 44 C 
+26.7%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 44 C 
+	Summary at:   Thu Dec  3 17:52:57 UTC 2026
+
+
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 44 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 44 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 44 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 44 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 44 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 44 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 44 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 44 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 44 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 44 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 46 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 46 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 46 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 46 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 46 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 46 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 46 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 46 C 
+33.3%  proc'd: 82 (11632 Gflop/s)   errors: 0   temps: 46 C 
+40.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 46 C 
+	Summary at:   Thu Dec  3 17:53:01 UTC 2026
+
+
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 46 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 46 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 46 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 46 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 46 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 46 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 46 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 46 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 46 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 46 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 49 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 49 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 49 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 49 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 49 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 49 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 49 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 49 C 
+50.0%  proc'd: 123 (11568 Gflop/s)   errors: 0   temps: 49 C 
+53.3%  proc'd: 164 (11555 Gflop/s)   errors: 0   temps: 49 C 
+	Summary at:   Thu Dec  3 17:53:05 UTC 2026
+
+
+63.3%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 49 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 49 C 
+	Summary at:   Thu Dec  3 17:53:09 UTC 2026
+
+
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 49 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 49 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 49 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 49 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 49 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 49 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 49 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 49 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 49 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 51 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 51 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 51 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 51 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 51 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 51 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 51 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 51 C 
+66.7%  proc'd: 205 (11527 Gflop/s)   errors: 0   temps: 51 C 
+76.7%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 51 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 51 C 
+	Summary at:   Thu Dec  3 17:53:14 UTC 2026
+
+
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 51 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 51 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 51 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 51 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 51 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 51 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 51 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 51 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 51 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 52 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 52 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 52 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 52 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 52 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 52 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 52 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 52 C 
+83.3%  proc'd: 246 (11418 Gflop/s)   errors: 0   temps: 52 C 
+90.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 52 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 52 C 
+	Summary at:   Thu Dec  3 17:53:19 UTC 2026
+
+
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 52 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 52 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 52 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 52 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 52 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 52 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 52 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 52 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 52 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 54 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 54 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 54 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 54 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 54 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 54 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 54 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 54 C 
+100.0%  proc'd: 287 (11472 Gflop/s)   errors: 0   temps: 54 C 
+100.0%  proc'd: 328 (11440 Gflop/s)   errors: 0   temps: 54 C 
+Killing processes with SIGTERM (soft kill)
+Using compare file: compare.fatbin
+Burning for 30 seconds.
+Initialized device 0 with 22565 MB of memory (22359 MB available, using 11179 MB of it), using FLOATS
+Results are 268435456 bytes each, thus performing 41 iterations
+Freed memory for dev 0
+Uninitted cublas
+done
+
+Tested 1 GPUs:
+	GPU 0: OK

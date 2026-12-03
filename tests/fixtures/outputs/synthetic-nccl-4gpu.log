@@ -5,6 +5,9 @@
 #
 # Using devices
 #  Rank  0 Group  0 Pid     42 on rgb-nccl-ab12cd34 device  0 [0000:38:00] NVIDIA L4
+#  Rank  1 Group  0 Pid     42 on rgb-nccl-ab12cd34 device  1 [0000:39:00] NVIDIA L4
+#  Rank  2 Group  0 Pid     42 on rgb-nccl-ab12cd34 device  2 [0000:3a:00] NVIDIA L4
+#  Rank  3 Group  0 Pid     42 on rgb-nccl-ab12cd34 device  3 [0000:3b:00] NVIDIA L4
 #
 #                                                              out-of-place                       in-place
 #       size         count      type   redop    root     time   algbw   busbw  #wrong     time   algbw   busbw  #wrong
@@ -22,6 +25,9 @@
 #
 # Using devices
 #  Rank  0 Group  0 Pid     42 on rgb-nccl-ab12cd34 device  0 [0000:38:00] NVIDIA L4
+#  Rank  1 Group  0 Pid     42 on rgb-nccl-ab12cd34 device  1 [0000:39:00] NVIDIA L4
+#  Rank  2 Group  0 Pid     42 on rgb-nccl-ab12cd34 device  2 [0000:3a:00] NVIDIA L4
+#  Rank  3 Group  0 Pid     42 on rgb-nccl-ab12cd34 device  3 [0000:3b:00] NVIDIA L4
 #
 #                                                              out-of-place                       in-place
 #       size         count      type   redop    root     time   algbw   busbw  #wrong     time   algbw   busbw  #wrong
