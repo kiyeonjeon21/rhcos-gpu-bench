@@ -1,0 +1,43 @@
+# Credentials and local configuration. Never commit these.
+.env
+secrets/*
+!secrets/.gitkeep
+targets/*.env
+*.pem
+id_*
+!id_*.md
+kubeconfig*
+
+# Cluster state. metadata.json is the only handle destroy has: never delete it either.
+clusters/*
+!clusters/.gitkeep
+
+# Pinned binaries fetched by `bench tools fetch`.
+bin/
+
+# Run output and generated reports. Results can contain hostnames and serial numbers.
+results/*
+!results/.gitkeep
+reports/*
+!reports/.gitkeep
+/dist/
+
+# User-supplied third-party archives that we may not redistribute.
+# (re-included explicitly: a global "dist/" ignore rule would otherwise hide the README)
+!containers/vdbench/dist/
+containers/vdbench/dist/*
+!containers/vdbench/dist/README.md
+
+# Caches
+.cache/
+__pycache__/
+*.pyc
+
+# OS
+.DS_Store
+
+# Local agent settings
+.claude/settings.local.json
+
+# Site-specific image references written by ./bench images push / bundle push
+/images.env

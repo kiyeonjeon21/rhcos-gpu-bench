@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# rhcos-gpu-bench: GPU infrastructure benchmarking and validation for RHCOS / OpenShift.
+# Run ./bench help for usage. Designed to run from a bastion with bash, python3, oc and nothing else.
+set -euo pipefail
+
+BENCH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+export BENCH_ROOT
+
+# shellcheck source=scripts/lib/common.sh
+source "$BENCH_ROOT/scripts/lib/common.sh"
+require_bash4
+for _lib in cluster aws olm nodeexec run; do
+  # shellcheck disable=SC1090
+  source "$BENCH_ROOT/scripts/lib/$_lib.sh"
+done
+unset _lib
+
+usage() {
+  cat <<'EOF'
+Usage: ./bench <command> [subcommand] [flags]
+
+Read-only
+  preflight                 check local tools, AWS account (if .env exists) and target cluster
+  inventory                 collect hardware/software inventory (JSON + summary)
+  report [RUN_DIR...]       build JSON, CSV, Markdown and HTML reports from result directories
+  compare RUN_DIR...        compare equivalent runs across modes, nodes or GPU generations
+  status                    show benchmark workloads, cordons and leftovers on the cluster
+
+Cluster preparation (writes to the cluster)
+  setup [host-modes] [privileged-diag] [rdma]
+                            onboard a cluster: namespace, service accounts, optional SCC grants
+  operators install|status  install or inspect NFD + NVIDIA GPU Operator through OLM
+  images build|push|list    build benchmark images locally / push them to a registry
+
+Benchmarks (writes; GPU work needs --node)
+  smoke                     short functional checks on one node (no approval needed)
+  run <benchmark>           gpu-burn | nccl | hpl | hpl-mxp | vdbench | dcgm
+  cleanup                   remove benchmark pods, node agents, host temp dirs; uncordon what we cordoned
+
+AWS lab lifecycle (billable actions need typed approval)
+  aws plan|create|status|add-gpu|remove-gpu|destroy|verify-clean|sweep|watchdog|budget
+
+Air-gapped delivery
+  bundle create|verify|push offline bundle: toolkit, images (OCI archives), operator image set, checksums
+  export RUN_DIR...         sanitized archive of results/inventory for approved transfer
+
+Other
+  tools fetch               download pinned oc / openshift-install into ./bin (checksum verified)
+  help
+
+Common flags
+  --node NAME        target node (required for anything that uses GPUs)
+  --mode MODE        job (default) | podman | host
+  --gpus N|all       GPUs to use on the node (default: all allocatable)
+  --duration SEC     benchmark duration where the benchmark has one
+  --profile NAME     benchmark profile from profiles/benchmarks/ (or a path)
+  --set KEY=VALUE    override a single profile value (repeatable)
+  --out DIR          result directory root (default: ./results)
+  --kubeconfig PATH  target cluster; ~/.kube/config is never used implicitly
+  --via agent|ssh    how Mode A/B reach the node (default: agent pod)
+  --cordon           cordon the node for Mode A/B and uncordon afterwards
+  --approve-load     approve sustained GPU load / intrusive diagnostics
+  --dry-run          print what would happen; change nothing
+  --yes              answer y/N prompts (never skips typed approvals for billable actions)
+
+See README.md and docs/ for details.
+EOF
+}
+
+main() {
+  local cmd="${1:-help}"
+  shift || true
+  case "$cmd" in
+    help | -h | --help) usage ;;
+    --version | version) python3 -c 'import benchlib; print(benchlib.__version__)' ;;
+    *)
+      local file="$BENCH_ROOT/scripts/cmd/$cmd.sh"
+      [[ "$cmd" =~ ^[a-z][a-z0-9-]*$ && -f "$file" ]] || {
+        usage >&2
+        die "unknown command: $cmd"
+      }
+      # shellcheck disable=SC1090
+      source "$file"
+      "cmd_${cmd//-/_}" "$@"
+      ;;
+  esac
+}
+
+main "$@"

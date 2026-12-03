@@ -1,0 +1,5 @@
+# Globals are shared across sourced files (bench sources scripts/lib/* and scripts/cmd/<cmd>.sh),
+# so per-file "unused variable" warnings are false positives.
+disable=SC2034,SC2001
+external-sources=true
+shell=bash

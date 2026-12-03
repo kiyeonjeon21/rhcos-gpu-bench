@@ -1,0 +1,15 @@
+config:
+  default: true
+  # One sentence per line makes long lines normal; tables and URLs are long too.
+  MD013: false
+  # Allow repeated headings in different sections (e.g. "Status" per benchmark).
+  MD024:
+    siblings_only: true
+  # Inline HTML is used for <details> in a few places.
+  MD033: false
+ignores:
+  - results/**
+  - reports/**
+  - dist/**
+  - clusters/**
+  - .cache/**
