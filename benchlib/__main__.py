@@ -24,6 +24,9 @@ COMMAND_MODULES = [
     "parse",
     "runrecord",
     "inventory",
+    "report",
+    "sanitize",
+    "offline",
 ]
 
 
