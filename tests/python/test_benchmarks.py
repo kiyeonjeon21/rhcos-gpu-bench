@@ -1,0 +1,163 @@
+import os
+import unittest
+
+from benchlib import benchmarks as b
+from benchlib.errors import UserError
+from tests.python.helpers import ROOT, gpus
+
+
+def spec(bench, values, mode="job", nodes=("n1",), count=1, gpu_list=None):
+    gl = gpus(count) if gpu_list is None else gpu_list
+    return b.build_spec(bench, "t", dict(values), mode, list(nodes), count, gl, ROOT, "run-1")
+
+
+class Helpers(unittest.TestCase):
+    def test_process_grid(self):
+        self.assertEqual(b.process_grid(1), (1, 1))
+        self.assertEqual(b.process_grid(4), (2, 2))
+        self.assertEqual(b.process_grid(8), (2, 4))
+        self.assertEqual(b.process_grid(8, p_ge_q=True), (4, 2))
+        self.assertEqual(b.process_grid(6), (2, 3))
+
+    def test_problem_size_is_a_multiple_of_nb_and_fits(self):
+        mem = 23034 * (1 << 20)
+        n = b.hpl_problem_size(mem, 0.8, 1024)
+        self.assertEqual(n % 1024, 0)
+        self.assertLessEqual(n * n * 8, mem * 0.8)
+        with self.assertRaises(UserError):
+            b.hpl_problem_size(mem, 0.99, 1024)
+
+    def test_parse_size(self):
+        self.assertEqual(b.parse_size("128M"), 128 << 20)
+        self.assertEqual(b.parse_size("8"), 8)
+
+    def test_gpu_profile_match(self):
+        self.assertEqual(b.match_gpu_profile("NVIDIA L4", ROOT).get("ARCH"), "ada")
+        self.assertEqual(b.match_gpu_profile("NVIDIA B300 SXM6 AC", ROOT).get("ARCH"), "blackwell-ultra")
+
+
+class GpuBurn(unittest.TestCase):
+    def test_smoke_profile_is_smoke_load(self):
+        s = spec("gpu-burn", {"BENCHMARK": "gpu-burn", "DURATION": "30", "LOAD": "smoke"})
+        self.assertEqual(s["load"], "smoke")
+        self.assertIn("./gpu_burn -m 90% 30", s["command"])
+
+    def test_long_runs_are_always_sustained(self):
+        s = spec("gpu-burn", {"DURATION": "600", "LOAD": "smoke"})
+        self.assertEqual(s["load"], "sustained")
+
+    def test_rejects_bad_memory(self):
+        with self.assertRaises(UserError):
+            spec("gpu-burn", {"GPU_BURN_MEMORY": "90%; rm -rf /"})
+
+
+class Hpl(unittest.TestCase):
+    def test_single_node_uses_no_multinode(self):
+        s = spec("hpl", {"HPL_MEM_FRACTION": "0.1"}, count=4)
+        self.assertIn("--no-multinode", s["command"])
+        self.assertIn("--gpu-affinity 0:1:2:3", s["command"])
+        self.assertEqual((s["hpl"]["P"], s["hpl"]["Q"], s["hpl"]["NB"]), (2, 2, 1024))
+        self.assertIn("HPL.dat", s["files"])
+        self.assertEqual(s["result_class"], "hpl-fp64-native")
+
+    def test_no_host_mode(self):
+        with self.assertRaises(UserError):
+            spec("hpl", {"HPL_MEM_FRACTION": "0.1"}, mode="host")
+
+    def test_t4_is_refused(self):
+        with self.assertRaises(UserError):
+            spec("hpl", {"HPL_MEM_FRACTION": "0.1"}, gpu_list=gpus(1, "Tesla T4", 15360, "7.5"))
+
+    def test_emulation_only_on_blackwell(self):
+        with self.assertRaises(UserError):
+            spec("hpl", {"HPL_MEM_FRACTION": "0.1", "HPL_EMULATE_DOUBLE_PRECISION": "2"})
+        s = spec("hpl", {"HPL_MEM_FRACTION": "0.1", "HPL_EMULATE_DOUBLE_PRECISION": "2"}, count=8,
+                 gpu_list=gpus(8, "NVIDIA B300 SXM6 AC", 275040, "10.3"))
+        self.assertEqual(s["result_class"], "hpl-fp64-emulated-ozaki2")
+        self.assertEqual(s["env"]["HPL_EMULATE_DOUBLE_PRECISION"], "2")
+        self.assertEqual((s["hpl"]["P"], s["hpl"]["Q"], s["hpl"]["NB"]), (4, 2, 4096))
+
+    def test_mxp_requests_host_memory(self):
+        s = spec("hpl-mxp", {"HPL_MEM_FRACTION": "0.1"})
+        self.assertIn("--nporder row", s["command"])
+        self.assertTrue(s["memory"].endswith("Gi"))
+        self.assertEqual(s["hpl"]["NB"], 2048)
+
+
+class Nccl(unittest.TestCase):
+    def test_local_caps_max_bytes(self):
+        s = spec("nccl", {"NCCL_MAX_BYTES": "64G"}, count=4)
+        self.assertTrue(s["notes"])
+        self.assertIn("-g 4", s["command"])
+
+    def test_multinode_is_job_only(self):
+        with self.assertRaises(UserError):
+            spec("nccl", {"NCCL_TRANSPORT": "tcp"}, mode="podman", nodes=("a", "b"))
+        s = spec("nccl", {"NCCL_TRANSPORT": "tcp"}, nodes=("a", "b"), count=4)
+        self.assertIn("-np 8", s["command"])
+        self.assertEqual(s["env"]["NCCL_IB_DISABLE"], "1")
+
+    def test_transport_needs_matching_node_count(self):
+        with self.assertRaises(UserError):
+            spec("nccl", {"NCCL_TRANSPORT": "tcp"})
+        with self.assertRaises(UserError):
+            spec("nccl", {}, nodes=("a", "b"))
+
+
+class Vdbench(unittest.TestCase):
+    V = {"VDB_WORKLOADS": "seq-read,rand-write"}
+
+    def test_pvc_default(self):
+        s = spec("vdbench", self.V, gpu_list=[], count=0)
+        self.assertFalse(s["needs_gpu"])
+        self.assertEqual(s["storage"]["target"], "pvc")
+        params = s["files"]["vdbench.params"]
+        self.assertIn("anchor=/data/vdbench", params)
+        self.assertIn("format=only", params)
+        # Never storage definitions (sd=), which address raw devices or LUNs.
+        self.assertFalse([l for l in params.splitlines() if l.startswith("sd=")])
+
+    def test_host_dir_rules(self):
+        with self.assertRaises(UserError):
+            spec("vdbench", dict(self.V, VDB_TARGET="host-dir", VDB_HOST_DIR="/var"), mode="podman", gpu_list=[], count=0)
+        with self.assertRaises(UserError):
+            spec("vdbench", dict(self.V, VDB_TARGET="host-dir", VDB_HOST_DIR="/mnt/x"), mode="job", gpu_list=[], count=0)
+        s = spec("vdbench", dict(self.V, VDB_TARGET="host-dir", VDB_HOST_DIR="/mnt/bench"), mode="host", gpu_list=[], count=0)
+        self.assertIn("anchor=/mnt/bench/rhcos-gpu-bench-vdbench", s["files"]["vdbench.params"])
+
+    def test_rejects_unknown_workload(self):
+        with self.assertRaises(UserError):
+            spec("vdbench", {"VDB_WORKLOADS": "trim"}, gpu_list=[], count=0)
+
+
+class Dcgm(unittest.TestCase):
+    def test_levels(self):
+        self.assertEqual(spec("dcgm", {"DCGM_LEVEL": "3"})["load"], "sustained")
+        self.assertEqual(spec("dcgm", {"DCGM_LEVEL": "1", "LOAD": "smoke"})["security"], "restricted")
+        self.assertEqual(spec("dcgm", {"DCGM_LEVEL": "1", "DCGM_PRIVILEGED": "1"})["security"], "privileged-diag")
+        with self.assertRaises(UserError):
+            spec("dcgm", {"DCGM_LEVEL": "1"}, mode="host")
+
+
+class Profiles(unittest.TestCase):
+    def test_every_benchmark_profile_builds(self):
+        d = os.path.join(ROOT, "profiles", "benchmarks")
+        for f in sorted(os.listdir(d)):
+            if not f.endswith(".env"):
+                continue
+            from benchlib import profiles
+            values = profiles.load(os.path.join(d, f))
+            bench = values["BENCHMARK"]
+            nodes = ("a", "b") if "multinode" in f else ("a",)
+            count = 0 if bench == "vdbench" else 4
+            gl = [] if bench == "vdbench" else gpus(4, "NVIDIA B300 SXM6 AC", 275040, "10.3")
+            with self.subTest(profile=f):
+                s = b.build_spec(bench, f[:-4], values, "job", list(nodes), count, gl, ROOT, "r")
+                self.assertTrue(s["command"])
+                self.assertIn(s["load"], ("smoke", "sustained"))
+                if f.endswith("-smoke.env"):
+                    self.assertEqual(s["load"], "smoke", f)
+
+
+if __name__ == "__main__":
+    unittest.main()

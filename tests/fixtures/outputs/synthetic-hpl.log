@@ -1,0 +1,24 @@
+INFO: host=rgb-hpl-ab12cd34 rank=0 lrank=0 cores=12 gpu=0 cpu=0-11 mem=0 net=
+================================================================================
+HPL-NVIDIA 26.02.0  -- NVIDIA accelerated HPL benchmark -- NVIDIA
+================================================================================
+The following parameter values will be used:
+
+N        :   34816
+NB       :    1024
+PMAP     : Row-major process mapping
+P        :       2
+Q        :       2
+
+================================================================================
+T/V                N    NB     P     Q         Time          Gflops (   per GPU)
+--------------------------------------------------------------------------------
+WC0            34816  1024     2     2        41.87       6.727e+02 ( 1.682e+02)
+--------------------------------------------------------------------------------
+||Ax-b||_oo/(eps*(||A||_oo*||x||_oo+||b||_oo)*N)=        0.0016784 ...... PASSED
+================================================================================
+
+Finished      1 tests with the following results:
+              1 tests completed and passed residual checks,
+              0 tests completed and failed residual checks,
+              0 tests skipped because of illegal input values.

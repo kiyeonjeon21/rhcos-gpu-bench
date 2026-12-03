@@ -1,0 +1,4 @@
+[0;31m       GFLOPS = 1.2345e+04, per GPU =    3086.25[0m
+    LU GFLOPS = 1.5012e+04, per GPU =    3753.00
+Solver iteration  1, L-infinite residual = 1.23456789e-09
+Residual check: PASSED

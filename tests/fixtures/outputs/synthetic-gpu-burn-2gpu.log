@@ -1,0 +1,25 @@
+Using compare file: compare.ptx
+Burning for 30 seconds.
+GPU 0: NVIDIA L4 (UUID: GPU-00000000-2222-3333-4444-555555555555)
+GPU 1: NVIDIA L4 (UUID: GPU-00000001-2222-3333-4444-555555555555)
+Initialized device 0 with 22478 MB of memory (21937 MB available, using 10968 MB of it), using FLOATS
+Results are 268435456 bytes each, thus performing 38 iterations
+Initialized device 1 with 22478 MB of memory (21937 MB available, using 10968 MB of it), using FLOATS
+Results are 268435456 bytes each, thus performing 38 iterations
+3.3%  proc'd: 0 (0 Gflop/s) - 0 (0 Gflop/s)   errors: 0 - 0   temps: 61 C - 63 C 6.7%  proc'd: 380 (11800 Gflop/s) - 380 (11750 Gflop/s)   errors: 0 - 0   temps: 61 C - 63 C 10.0%  proc'd: 760 (12100 Gflop/s) - 760 (12050 Gflop/s)   errors: 0 - 2  (WARNING!)   temps: 61 C - 63 C 
+	Summary at:   Fri Dec  4 10:00:10 UTC 2026
+
+50.0%  proc'd: 3800 (12150 Gflop/s) - 3800 (12080 Gflop/s)   errors: 0 - 1  (WARNING!)   temps: 66 C - 69 C 100.0%  proc'd: 7600 (12160 Gflop/s) - 7600 (12090 Gflop/s)   errors: 0 - 3  (WARNING!)   temps: 66 C - 69 C 
+	Summary at:   Fri Dec  4 10:00:40 UTC 2026
+
+
+Killing processes with SIGTERM (soft kill)
+Freed memory for dev 0
+Uninitted cublas
+Freed memory for dev 1
+Uninitted cublas
+done
+
+Tested 2 GPUs:
+	GPU 0: OK
+	GPU 1: FAULTY

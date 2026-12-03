@@ -1,0 +1,33 @@
+### rhcos-gpu-bench op=all_reduce
+# nccl-tests version 2.17.6 nccl-headers=23207 nccl-library=23207
+# Collective test starting: all_reduce_perf
+# nThread 1 nGpus 4 minBytes 8 maxBytes 67108864 step: 2(factor) warmup iters: 5 iters: 20 agg iters: 1 validation: 1 graph: 0
+#
+# Using devices
+#  Rank  0 Group  0 Pid     42 on rgb-nccl-ab12cd34 device  0 [0000:38:00] NVIDIA L4
+#
+#                                                              out-of-place                       in-place
+#       size         count      type   redop    root     time   algbw   busbw  #wrong     time   algbw   busbw  #wrong
+#        (B)    (elements)                               (us)  (GB/s)  (GB/s)             (us)  (GB/s)  (GB/s)        
+           8             2     float     sum      -1    20.11    0.00    0.00       0    20.11    0.00    0.00       0
+     1048576        262144     float     sum      -1    120.4    8.71   13.06       0    120.4    8.71   13.06       0
+    67108864      16777216     float     sum      -1   5210.3   12.88   19.32       0   5210.3   12.88   19.32       0
+# Out of bounds values : 0 OK
+# Avg bus bandwidth    : 10.7933 
+#
+### rhcos-gpu-bench op=all_gather
+# nccl-tests version 2.17.6 nccl-headers=23207 nccl-library=23207
+# Collective test starting: all_gather_perf
+# nThread 1 nGpus 4 minBytes 8 maxBytes 67108864 step: 2(factor) warmup iters: 5 iters: 20 agg iters: 1 validation: 1 graph: 0
+#
+# Using devices
+#  Rank  0 Group  0 Pid     42 on rgb-nccl-ab12cd34 device  0 [0000:38:00] NVIDIA L4
+#
+#                                                              out-of-place                       in-place
+#       size         count      type   redop    root     time   algbw   busbw  #wrong     time   algbw   busbw  #wrong
+#        (B)    (elements)                               (us)  (GB/s)  (GB/s)             (us)  (GB/s)  (GB/s)        
+        1024           256     float    none      -1     18.2    0.06    0.04     N/A     18.2    0.06    0.04     N/A
+    67108864      16777216     float    none      -1   4800.1   13.98   10.49     N/A   4800.1   13.98   10.49     N/A
+# Out of bounds values : 0 OK
+# Avg bus bandwidth    : 5.265 
+#

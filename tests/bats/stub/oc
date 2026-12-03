@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Stub oc for CLI tests. Behaviour is driven by environment variables:
+#   STUB_ONBOARDED=1|0     namespace carries the onboarding label and this cluster's id
+#   STUB_GPU_PODS=json     items returned for pods on the node (default: none)
+#   STUB_SMI_APPS=text     nvidia-smi --query-compute-apps output (default: empty)
+#   STUB_LOG=path          every invocation is appended here
+[[ -z "${STUB_LOG:-}" ]] || printf '%s\n' "$*" >>"$STUB_LOG"
+args="$*"
+case "$args" in
+"whoami") echo "kube:admin" ;;
+"whoami --show-server") echo "https://api.stub.example.com:6443" ;;
+*"get clusterversion version -o jsonpath={.spec.clusterID}"*) echo "11111111-2222-3333-4444-555555555555" ;;
+*"get clusterversion version -o jsonpath={.status.desired.version}"*) echo "4.18.56" ;;
+*"get ns "*"labels.rhcos-gpu-bench"*) [[ "${STUB_ONBOARDED:-1}" == 1 ]] && echo true ;;
+*"get ns "*"annotations.rhcos-gpu-bench\.io/cluster-id"*) [[ "${STUB_ONBOARDED:-1}" == 1 ]] && echo "11111111-2222-3333-4444-555555555555" ;;
+*"get ns "*"annotations.rhcos-gpu-bench\.io/features"*) echo "${STUB_FEATURES:-none}" ;;
+"get node n1 -o jsonpath={.status.allocatable.nvidia\.com/gpu}") echo 1 ;;
+"get node n1 -o jsonpath={.spec.unschedulable}") echo "${STUB_CORDONED:-}" ;;
+"get node n1") echo "n1" ;;
+"get node "*) exit 1 ;;
+"get pods -n nvidia-gpu-operator --field-selector spec.nodeName=n1"*) echo "nvidia-driver-daemonset-418.94-abcde" ;;
+*"nvidia-smi --query-gpu=index,name,memory.total,compute_cap,uuid"*)
+	echo "0, NVIDIA L4, 23034, 8.9, GPU-11111111-2222-3333-4444-555555555555"
+	;;
+*"nvidia-smi --query-compute-apps"*) printf '%s' "${STUB_SMI_APPS:-}" ;;
+"get pods -A --field-selector spec.nodeName=n1 -o json") echo "{\"items\": ${STUB_GPU_PODS:-[]}}" ;;
+"apply "* | "create "* | "delete "* | "adm "* | "annotate "* | "patch "* | "scale "*)
+	echo "stub oc: refusing to write in tests: $args" >&2
+	exit 99
+	;;
+*)
+	echo "stub oc: unhandled: $args" >&2
+	exit 98
+	;;
+esac

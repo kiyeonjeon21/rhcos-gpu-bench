@@ -1,0 +1,207 @@
+"""Tests for the smaller modules: template, profiles, yamlout, kube, machineset, pricing ledger,
+sanitize, offline and report."""
+
+import json
+import os
+import shutil
+import tarfile
+import tempfile
+import unittest
+
+from benchlib import kube, machineset, offline, pricing, profiles, report, sanitize, template, yamlout
+from benchlib.errors import UserError
+
+
+class Template(unittest.TestCase):
+    def test_render_and_missing(self):
+        self.assertEqual(template.render("a ${X} b", {"X": "1"}), "a 1 b")
+        with self.assertRaises(UserError):
+            template.render("${MISSING}", {})
+
+    def test_shell_defaults_pass_through(self):
+        self.assertEqual(template.render("r=${replicas:-0} ${X}", {"X": "y"}), "r=${replicas:-0} y")
+
+
+class Profiles(unittest.TestCase):
+    def test_parse_rejects_shell(self):
+        self.assertEqual(profiles.parse_text("A=1\n# c\nB='x y'\n"), {"A": "1", "B": "x y"})
+        with self.assertRaises(UserError):
+            profiles.parse_text("A=$(rm -rf /)\n")
+
+    def test_overrides(self):
+        self.assertEqual(profiles.apply_overrides({"A": "1"}, ["A=2", "B=3"]), {"A": "2", "B": "3"})
+
+
+class Yaml(unittest.TestCase):
+    def test_quotes_ambiguous_scalars(self):
+        out = yamlout.dump({"a": "yes", "b": "08", "c": "x: y", "d": True, "e": None, "f": [1, "on"]})
+        self.assertIn('a: "yes"', out)
+        self.assertIn('b: "08"', out)
+        self.assertIn('c: "x: y"', out)
+        self.assertIn("d: true", out)
+
+
+class Kube(unittest.TestCase):
+    def test_gpu_pods_skip_finished(self):
+        def pod(name, phase, res):
+            return {"metadata": {"namespace": "n", "name": name}, "status": {"phase": phase},
+                    "spec": {"containers": [{"resources": {"limits": res}}]}}
+        pl = {"items": [pod("a", "Running", {"nvidia.com/gpu": 1}), pod("b", "Succeeded", {"nvidia.com/gpu": 1}),
+                        pod("c", "Running", {"cpu": 1}), pod("d", "Pending", {"nvidia.com/mig-1g.10gb": 1})]}
+        names = [p.split("/")[-1].split()[0] for p in kube.gpu_pods(pl)]
+        self.assertEqual(names, ["a", "d"])
+
+    def test_pick_channel_prefers_newest_version(self):
+        pm = {"status": {"defaultChannel": "v26.3", "catalogSource": "certified-operators",
+                         "catalogSourceNamespace": "openshift-marketplace",
+                         "channels": [{"name": "v26.3", "currentCSV": "a"}, {"name": "v26.7", "currentCSV": "b"},
+                                      {"name": "stable", "currentCSV": "c"}, {"name": "v25.10", "currentCSV": "d"}]}}
+        self.assertEqual(kube.pick_channel(pm)["channel"], "v26.7")
+        self.assertEqual(kube.pick_channel(pm, "v25.10")["channel"], "v25.10")
+
+    def test_cdi_device_choice(self):
+        text = ('### /var/run/cdi/k8s.device-plugin.nvidia.com-gpu.json\n'
+                '{"cdiVersion":"0.5.0","kind":"k8s.device-plugin.nvidia.com/gpu","devices":[{"name":"GPU-a"},{"name":"GPU-b"}]}\n'
+                '### /var/run/cdi/management.nvidia.com-gpu.yaml\ncdiVersion: 0.5.0\nkind: management.nvidia.com/gpu\n'
+                'devices:\n- name: all\n  containerEdits: {}\n')
+        kinds = kube.parse_cdi_specs(text)
+        self.assertEqual(kube.pick_cdi_devices(kinds, ["GPU-b"], False), ["k8s.device-plugin.nvidia.com/gpu=GPU-b"])
+        self.assertEqual(kube.pick_cdi_devices(kinds, ["GPU-x"], True), ["management.nvidia.com/gpu=all"])
+        self.assertEqual(kube.pick_cdi_devices(kinds, ["GPU-x"], False), [])
+
+
+class MachineSet(unittest.TestCase):
+    SRC = {"metadata": {"name": "infra-worker-us-east-1a", "namespace": "openshift-machine-api", "uid": "u",
+                        "resourceVersion": "1", "labels": {"machine.openshift.io/cluster-api-cluster": "infra"}},
+           "spec": {"replicas": 2,
+                    "selector": {"matchLabels": {"machine.openshift.io/cluster-api-machineset": "infra-worker-us-east-1a"}},
+                    "template": {"metadata": {"labels": {"machine.openshift.io/cluster-api-machineset": "infra-worker-us-east-1a",
+                                                         "machine.openshift.io/cluster-api-machine-role": "worker",
+                                                         "machine.openshift.io/cluster-api-machine-type": "worker"}},
+                                 "spec": {"providerSpec": {"value": {"instanceType": "m6i.large",
+                                                                     "blockDevices": [{"ebs": {"volumeSize": 120}}]}}}}},
+           "status": {"replicas": 2}}
+
+    def test_clone(self):
+        ms = machineset.gpu_machineset(self.SRC, "infra-gpu-us-east-1a", "g6.xlarge", 150, 1, "2026-12-04T12:00:00Z")
+        self.assertNotIn("status", ms)
+        self.assertNotIn("uid", ms["metadata"])
+        self.assertEqual(ms["spec"]["replicas"], 1)
+        pv = ms["spec"]["template"]["spec"]["providerSpec"]["value"]
+        self.assertEqual(pv["instanceType"], "g6.xlarge")
+        self.assertEqual(pv["blockDevices"][0]["ebs"]["volumeSize"], 150)
+        self.assertEqual(ms["spec"]["selector"]["matchLabels"][machineset.MS_LABEL], "infra-gpu-us-east-1a")
+        self.assertEqual(ms["metadata"]["annotations"][machineset.EXPIRES_ANNOTATION], "2026-12-04T12:00:00Z")
+        taints = ms["spec"]["template"]["spec"]["taints"]
+        self.assertIn({"key": "nvidia.com/gpu", "value": "true", "effect": "NoSchedule"}, taints)
+        self.assertEqual(self.SRC["spec"]["replicas"], 2, "source must not be mutated")
+
+    def test_picks_worker_not_gpu(self):
+        gpu = json.loads(json.dumps(self.SRC))
+        gpu["metadata"]["name"] = "infra-gpu"
+        gpu["metadata"]["labels"][machineset.GPU_LABEL] = "true"
+        src = machineset.pick_worker_source({"items": [gpu, self.SRC]})
+        self.assertEqual(src["metadata"]["name"], "infra-worker-us-east-1a")
+
+
+class Ledger(unittest.TestCase):
+    def test_step_integration(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "ledger.jsonl")
+            pricing.ledger_add(p, "create", 1.0, ts=0)
+            pricing.ledger_add(p, "gpu-add", 3.0, ts=3600)
+            pricing.ledger_add(p, "destroy", 0.0, ts=7200)
+            s = pricing.ledger_summary(p, now=10800)
+            self.assertAlmostEqual(s["estimated_spend_usd"], 4.0)
+            self.assertEqual(s["current_hourly_usd"], 0.0)
+
+
+class Sanitize(unittest.TestCase):
+    def test_export_round_trip(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = os.path.join(d, "20261204T000000Z-gpu-burn-job-ip-10-0-1-23")
+            os.makedirs(os.path.join(run, "raw"))
+            with open(os.path.join(run, "run.json"), "w") as fh:
+                json.dump({"nodes": ["ip-10-0-1-23.ec2.internal"],
+                           "cluster": {"api": "https://api.lab.example.com:6443", "id": "1234abcd-0000-1111-2222-333344445555"}}, fh)
+            with open(os.path.join(run, "raw", "stdout.log"), "w") as fh:
+                fh.write("node ip-10-0-1-23.ec2.internal at 10.0.1.23 serial <serial>1652322013245</serial>\n"
+                         "console https://console-openshift-console.apps.lab.example.com token sha256~abcdefghijklmnopqrstuvwxyz\n")
+            with open(os.path.join(run, "raw", "blob.bin"), "wb") as fh:
+                fh.write(b"\x00\x01")
+            res = sanitize.export([run], d, salt="s")
+            self.assertEqual(oct(os.stat(res["mapping"]).st_mode & 0o777), "0o600")
+            with tarfile.open(res["archive"]) as tar:
+                text = "".join(tar.extractfile(m).read().decode() for m in tar.getmembers() if m.isfile())
+                names = " ".join(m.name for m in tar.getmembers())
+            for secret in ("10.0.1.23", "lab.example.com", "1652322013245", "sha256~", "1234abcd-0000"):
+                self.assertNotIn(secret, text + names, secret)
+            self.assertIn("node-1", text)
+            self.assertIn("blob.bin", json.dumps(res["dropped_files"]))
+
+
+class Offline(unittest.TestCase):
+    def test_sums_detect_tampering_and_extras(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "a"))
+            for f in ("a/x", "y"):
+                with open(os.path.join(d, f), "w") as fh:
+                    fh.write(f)
+            offline.write_sums(d)
+            self.assertEqual(offline.verify_sums(d), [])
+            with open(os.path.join(d, "y"), "w") as fh:
+                fh.write("changed")
+            with open(os.path.join(d, "z"), "w") as fh:
+                fh.write("new")
+            problems = offline.verify_sums(d)
+            self.assertIn("checksum mismatch: y", problems)
+            self.assertIn("not in SHA256SUMS: z", problems)
+
+    def test_imageset(self):
+        cfg = offline.imageset_config("4.18", "v26.7", ["nvcr.io/nvidia/driver:580.95.05-rhcos4.18"], [])
+        cats = [c["catalog"] for c in cfg["mirror"]["operators"]]
+        self.assertIn("registry.redhat.io/redhat/certified-operator-index:v4.18", cats)
+        self.assertEqual(cfg["mirror"]["additionalImages"][0]["name"], "nvcr.io/nvidia/driver:580.95.05-rhcos4.18")
+
+
+class Report(unittest.TestCase):
+    def _run(self, d, rid, mode, value, status="passed"):
+        rd = os.path.join(d, rid)
+        os.makedirs(os.path.join(rd, "raw"))
+        with open(os.path.join(rd, "run.json"), "w") as fh:
+            json.dump({"run_id": rid, "benchmark": "gpu-burn", "profile": "gpu-burn", "mode": mode, "status": status,
+                       "nodes": ["n1"], "gpu_count": 1, "gpus": [{"name": "NVIDIA L4"}],
+                       "headline": {"name": "Gflop/s", "value": value, "unit": "Gflop/s"}, "cluster": {}}, fh)
+        with open(os.path.join(rd, "metrics.json"), "w") as fh:
+            json.dump({"telemetry": {"gpus": {}}}, fh)
+        return rd
+
+    def test_compare_and_formats(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._run(d, "r1", "job", 100.0)
+            self._run(d, "r2", "podman", 98.0)
+            self._run(d, "r3", "host", None, status="failed")
+            table = report.rows([report.load_run(x) for x in report.find_runs([d])])
+            cmp = {c["mode"]: c for c in report.compare(table)}
+            self.assertEqual(cmp["job"]["delta_pct"], 0.0)
+            self.assertEqual(cmp["podman"]["delta_pct"], -2.0)
+            self.assertIsNone(cmp["host"]["delta_pct"])
+            html = report.to_html(table, [report.load_run(x) for x in report.find_runs([d])], "t")
+            self.assertTrue(html.startswith("<!DOCTYPE html>"))
+            self.assertNotIn("<script", html)
+            self.assertIn("failed", report.to_markdown(table, "t"))
+            self.assertEqual(report.to_csv(table).count("\n"), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class Dispatcher(unittest.TestCase):
+    def test_every_module_with_commands_is_registered(self):
+        import pkgutil
+        import benchlib
+        from benchlib.__main__ import COMMAND_MODULES
+        have = {m.name for m in pkgutil.iter_modules(benchlib.__path__)
+                if hasattr(__import__(f"benchlib.{m.name}", fromlist=["register"]), "register")}
+        self.assertEqual(have, set(COMMAND_MODULES))

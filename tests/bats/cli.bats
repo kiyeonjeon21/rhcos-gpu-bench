@@ -1,0 +1,136 @@
+#!/usr/bin/env bats
+# CLI behaviour without a cluster: dispatch, flag handling, and the safety refusals.
+# A stub oc (tests/bats/stub/oc) stands in for the cluster and fails on any write.
+
+setup() {
+  ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+  export BENCH_BIN_DIR="$ROOT/tests/bats/stub"
+  export BENCH_ENV_FILE=/dev/null
+  export KUBECONFIG="$BATS_TEST_TMPDIR/kubeconfig"
+  touch "$KUBECONFIG"
+  export STUB_LOG="$BATS_TEST_TMPDIR/oc.log"
+  export NO_COLOR=1
+  export IMAGE_GPU_BURN="registry.example/rgb/gpu-burn@sha256:$(printf '%064d' 0)"
+  OUT="$BATS_TEST_TMPDIR/results"
+}
+
+bench() { "$ROOT/bench" "$@"; }
+
+@test "help lists every command" {
+  run bench help
+  [ "$status" -eq 0 ]
+  for c in preflight inventory report compare setup operators images smoke run cleanup aws bundle export tools; do
+    [[ "$output" == *"$c"* ]] || { echo "missing $c"; return 1; }
+  done
+}
+
+@test "unknown command fails" {
+  run bench frobnicate
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"unknown command: frobnicate"* ]]
+}
+
+@test "command names cannot escape scripts/cmd" {
+  run bench ../lib/common
+  [ "$status" -ne 0 ]
+}
+
+@test "unknown flag fails" {
+  run bench run gpu-burn --nodee n1
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"unknown flag: --nodee"* ]]
+}
+
+@test "no implicit cluster: ~/.kube/config is never used" {
+  unset KUBECONFIG
+  run bench run gpu-burn --node n1 --dry-run
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no cluster selected"* ]]
+}
+
+@test "run refuses without --node" {
+  run bench run gpu-burn --dry-run
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--node is required"* ]]
+}
+
+@test "run refuses a cluster that was not onboarded" {
+  STUB_ONBOARDED=0 run bench run gpu-burn --node n1 --dry-run
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not onboarded"* ]]
+}
+
+@test "dry run renders manifests and writes nothing to the cluster" {
+  run bench run gpu-burn --node n1 --dry-run --out "$OUT"
+  echo "$output"
+  [ "$status" -eq 0 ]
+  ls "$OUT"/*/manifests.yaml
+  ! grep -Eq '^(apply|create|delete|adm|annotate|patch|scale)' "$STUB_LOG"
+}
+
+@test "sustained load needs --approve-load" {
+  run bench run gpu-burn --node n1 --profile gpu-burn --out "$OUT" --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--approve-load"* ]]
+  ! grep -Eq '^(apply|create)' "$STUB_LOG"
+}
+
+@test "busy GPU is refused" {
+  STUB_GPU_PODS='[{"metadata":{"namespace":"ml","name":"trainer"},"status":{"phase":"Running"},"spec":{"containers":[{"resources":{"limits":{"nvidia.com/gpu":1}}}]}}]' \
+    run bench run gpu-burn --node n1 --out "$OUT" --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"ml/trainer"* ]]
+  [[ "$output" == *"refusing to run"* ]]
+}
+
+@test "GPU compute processes outside Kubernetes are refused" {
+  STUB_SMI_APPS='4242, /usr/bin/python3, 1024 MiB' run bench run gpu-burn --node n1 --out "$OUT" --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"outside Kubernetes"* ]]
+}
+
+@test "local image names are refused for cluster runs" {
+  IMAGE_GPU_BURN=localhost/rhcos-gpu-bench/gpu-burn:0.1.0 run bench run gpu-burn --node n1 --dry-run --out "$OUT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot pull"* ]]
+}
+
+@test "HPL is refused in host mode" {
+  run bench run hpl --node n1 --mode host --dry-run --out "$OUT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"supports modes job, podman"* ]]
+}
+
+@test "unknown node is refused" {
+  run bench run gpu-burn --node n9 --dry-run
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"node not found: n9"* ]]
+}
+
+@test "typed approval cannot be skipped with --yes when stdin is not a terminal" {
+  run bash -c "source '$ROOT/scripts/lib/common.sh'; ASSUME_YES=1; OPT_CONFIRM=''; confirm_typed abc 'why' </dev/null"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--confirm abc"* ]]
+}
+
+@test "wrong --confirm word is rejected" {
+  run bash -c "source '$ROOT/scripts/lib/common.sh'; OPT_CONFIRM=nope; confirm_typed abc 'why'"
+  [ "$status" -ne 0 ]
+}
+
+@test "report and compare work offline on fixture runs" {
+  mkdir -p "$OUT"
+  for m in job podman; do
+    d="$OUT/r-$m"
+    mkdir -p "$d/raw"
+    printf '{"run_id":"r-%s","benchmark":"gpu-burn","profile":"gpu-burn","mode":"%s","status":"passed","nodes":["n1"],"gpu_count":1,"gpus":[{"name":"NVIDIA L4"}],"headline":{"name":"x","value":%s,"unit":"Gflop/s"},"cluster":{}}' \
+      "$m" "$m" "$([[ $m == job ]] && echo 100 || echo 95)" >"$d/run.json"
+    echo '{}' >"$d/metrics.json"
+  done
+  run bench report "$OUT" --out "$BATS_TEST_TMPDIR/rep"
+  [ "$status" -eq 0 ]
+  [ -s "$BATS_TEST_TMPDIR/rep/report.html" ]
+  run bench compare "$OUT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"-5.00%"* ]]
+}
