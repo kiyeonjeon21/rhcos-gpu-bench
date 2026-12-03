@@ -12,13 +12,18 @@ aws_r() { aws --region "$REGION" "$@"; }
 # Account ID for building ARNs. Never through sts get-caller-identity: that call only answers
 # "who am I", and the account owner reads the key's last-used service to tell whether a key is
 # still in real use. Order: AWS_ACCOUNT_ID, the profile's sso_account_id (no API call), then the
-# ARN of any IAM role in the account (every account has service-linked roles).
+# ARN of the IAM user or of any IAM role in the account.
 aws_account_id() {
   if [[ -z "${_AWS_ACCOUNT_ID:-}" ]]; then
     local id="${AWS_ACCOUNT_ID:-}"
     [[ -n "$id" ]] || id="$(aws configure get sso_account_id 2>/dev/null || true)"
+    # IAM user keys: the user's own ARN. Otherwise any role's ARN. With --max-items the CLI prints
+    # the pagination token as a second line ("None"), so only the first line is an ARN.
     if [[ ! "$id" =~ ^[0-9]{12}$ ]]; then
-      id="$(aws iam list-roles --max-items 1 --query 'Roles[0].Arn' --output text 2>/dev/null | cut -d: -f5)"
+      id="$(aws iam get-user --query User.Arn --output text 2>/dev/null | head -n1 | cut -d: -f5)"
+    fi
+    if [[ ! "$id" =~ ^[0-9]{12}$ ]]; then
+      id="$(aws iam list-roles --max-items 1 --query 'Roles[0].Arn' --output text 2>/dev/null | head -n1 | cut -d: -f5)"
     fi
     [[ "$id" =~ ^[0-9]{12}$ ]] || die "cannot determine the AWS account ID; set AWS_ACCOUNT_ID in .env"
     _AWS_ACCOUNT_ID="$id"

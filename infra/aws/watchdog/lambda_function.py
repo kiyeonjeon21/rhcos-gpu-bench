@@ -13,6 +13,7 @@ import json
 import os
 
 import boto3
+import botocore.exceptions
 
 
 def handler(event, _context):
@@ -31,8 +32,17 @@ def handler(event, _context):
     for page in pages:
         for res in page["Reservations"]:
             ids.extend(i["InstanceId"] for i in res["Instances"])
-    if ids and not dry_run:
+    permission = None
+    if ids and dry_run:
+        # EC2's own dry run checks the IAM permission for exactly these instances and changes nothing.
+        try:
+            ec2.terminate_instances(InstanceIds=ids, DryRun=True)
+        except botocore.exceptions.ClientError as exc:
+            code = exc.response["Error"]["Code"]
+            permission = "allowed" if code == "DryRunOperation" else code
+    elif ids:
         ec2.terminate_instances(InstanceIds=ids)
-    result = {"infra_id": infra_id, "region": region, "dry_run": dry_run, "instances": ids}
+    result = {"infra_id": infra_id, "region": region, "dry_run": dry_run, "instances": ids,
+              "terminate_permission": permission}
     print(json.dumps(result))
     return result

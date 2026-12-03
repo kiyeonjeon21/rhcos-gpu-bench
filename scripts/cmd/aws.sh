@@ -429,62 +429,95 @@ _iam_tags() {
   printf '%s' "Key=project,Value=rhcos-gpu-bench Key=env,Value=lab Key=role,Value=ttl-watchdog Key=consumer,Value=$CLUSTER_NAME Key=repo,Value=rhcos-gpu-bench Key=secret-ref,Value=none"
 }
 
+# Creates or updates a role and its customer-managed policy so they match the documents passed in.
+# Updating matters: an earlier, failed arm may have left a role or policy with wrong content.
 _ensure_role() {
-  local role="$1" trust="$2" policy_doc="$3" account="$4" arn
-  if ! aws iam get-role --role-name "$role" >/dev/null 2>&1; then
+  local role="$1" trust="$2" policy_doc="$3" account="$4" arn v
+  if aws iam get-role --role-name "$role" >/dev/null 2>&1; then
+    aws iam update-assume-role-policy --role-name "$role" --policy-document "file://$trust" || return 1
+  else
     # shellcheck disable=SC2046
     aws iam create-role --role-name "$role" --path "$WD_PATH" --assume-role-policy-document "file://$trust" \
-      --tags $(_iam_tags) >/dev/null
+      --tags $(_iam_tags) >/dev/null || return 1
   fi
   arn="arn:aws:iam::$account:policy${WD_PATH}$role"
-  if ! aws iam get-policy --policy-arn "$arn" >/dev/null 2>&1; then
+  if aws iam get-policy --policy-arn "$arn" >/dev/null 2>&1; then
+    # A policy keeps at most 5 versions: drop the non-default ones, then make the new one default.
+    for v in $(aws iam list-policy-versions --policy-arn "$arn" --query 'Versions[?!IsDefaultVersion].VersionId' --output text); do
+      aws iam delete-policy-version --policy-arn "$arn" --version-id "$v" || return 1
+    done
+    aws iam create-policy-version --policy-arn "$arn" --policy-document "file://$policy_doc" --set-as-default >/dev/null || return 1
+  else
     # shellcheck disable=SC2046
     aws iam create-policy --policy-name "$role" --path "$WD_PATH" --policy-document "file://$policy_doc" \
-      --tags $(_iam_tags) >/dev/null
+      --tags $(_iam_tags) >/dev/null || return 1
   fi
-  aws iam attach-role-policy --role-name "$role" --policy-arn "$arn"
+  aws iam attach-role-policy --role-name "$role" --policy-arn "$arn" || return 1
 }
 
+# Every step returns on failure explicitly: callers use `_watchdog_arm || warn`, and bash ignores
+# `set -e` inside a function called from a `||` list.
 _watchdog_arm() {
   _watchdog_names
-  local infra account deadline tmp
-  infra="$(cluster_infra_id)"
-  account="$(aws_account_id)"
-  deadline="$(_iso_in_hours "$CLUSTER_MAX_HOURS")"
+  local infra account deadline tmp i rc=1
+  infra="$(cluster_infra_id)" && [[ -n "$infra" ]] || return 1
+  account="$(aws_account_id)" && [[ "$account" =~ ^[0-9]{12}$ ]] || return 1
+  deadline="$(_iso_in_hours "$CLUSTER_MAX_HOURS")" || return 1
   tmp="$(mktemp -d)"
   head1 "Arming hard TTL: terminate $infra instances at $deadline"
   export REGION ACCOUNT_ID="$account" INFRA_ID="$infra" FUNCTION_NAME="$WD_FUNCTION"
-  py render-template "$BENCH_ROOT/infra/aws/watchdog/lambda-policy.json.tpl" --env REGION --env ACCOUNT_ID --env INFRA_ID --env FUNCTION_NAME >"$tmp/lambda-policy.json"
-  py render-template "$BENCH_ROOT/infra/aws/watchdog/scheduler-trust.json.tpl" --env ACCOUNT_ID >"$tmp/scheduler-trust.json"
-  py render-template "$BENCH_ROOT/infra/aws/watchdog/scheduler-policy.json.tpl" --env REGION --env ACCOUNT_ID --env FUNCTION_NAME >"$tmp/scheduler-policy.json"
-  _ensure_role "$WD_LAMBDA_ROLE" "$BENCH_ROOT/infra/aws/watchdog/lambda-trust.json" "$tmp/lambda-policy.json" "$account"
-  _ensure_role "$WD_SCHED_ROLE" "$tmp/scheduler-trust.json" "$tmp/scheduler-policy.json" "$account"
-  (cd "$BENCH_ROOT/infra/aws/watchdog" && python3 -c 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],"w"); z.write("lambda_function.py"); z.close()' "$tmp/fn.zip")
-  if ! aws_r lambda get-function --function-name "$WD_FUNCTION" >/dev/null 2>&1; then
-    local i
+  {
+    py render-template "$BENCH_ROOT/infra/aws/watchdog/lambda-policy.json.tpl" --env REGION --env ACCOUNT_ID --env INFRA_ID --env FUNCTION_NAME >"$tmp/lambda-policy.json" \
+      && py render-template "$BENCH_ROOT/infra/aws/watchdog/scheduler-trust.json.tpl" --env ACCOUNT_ID >"$tmp/scheduler-trust.json" \
+      && py render-template "$BENCH_ROOT/infra/aws/watchdog/scheduler-policy.json.tpl" --env REGION --env ACCOUNT_ID --env FUNCTION_NAME >"$tmp/scheduler-policy.json" \
+      && _ensure_role "$WD_LAMBDA_ROLE" "$BENCH_ROOT/infra/aws/watchdog/lambda-trust.json" "$tmp/lambda-policy.json" "$account" \
+      && _ensure_role "$WD_SCHED_ROLE" "$tmp/scheduler-trust.json" "$tmp/scheduler-policy.json" "$account" \
+      && (cd "$BENCH_ROOT/infra/aws/watchdog" && python3 -c 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],"w"); z.write("lambda_function.py"); z.close()' "$tmp/fn.zip")
+  } || {
+    rm -rf "$tmp"
+    return 1
+  }
+  if aws_r lambda get-function --function-name "$WD_FUNCTION" >/dev/null 2>&1; then
+    aws_r lambda update-function-code --function-name "$WD_FUNCTION" --zip-file "fileb://$tmp/fn.zip" >/dev/null || {
+      rm -rf "$tmp"
+      return 1
+    }
+  else
     # A freshly created role takes a few seconds to become assumable by Lambda.
     for i in 1 2 3 4 5 6 7 8 9 10; do
-      aws_r lambda create-function --function-name "$WD_FUNCTION" --runtime python3.12 \
+      if aws_r lambda create-function --function-name "$WD_FUNCTION" --runtime python3.12 \
         --handler lambda_function.handler --zip-file "fileb://$tmp/fn.zip" --timeout 120 \
         --role "arn:aws:iam::$account:role${WD_PATH}$WD_LAMBDA_ROLE" \
-        --tags "project=rhcos-gpu-bench,consumer=$CLUSTER_NAME" >/dev/null 2>"$tmp/err" && break
-      ((i < 10)) || {
-        cat "$tmp/err" >&2
-        rm -rf "$tmp"
-        return 1
-      }
+        --tags "project=rhcos-gpu-bench,consumer=$CLUSTER_NAME" >/dev/null 2>"$tmp/err"; then
+        rc=0
+        break
+      fi
       sleep 6
     done
+    ((rc == 0)) || {
+      cat "$tmp/err" >&2
+      rm -rf "$tmp"
+      return 1
+    }
   fi
-  local fn_arn="arn:aws:lambda:$REGION:$account:function:$WD_FUNCTION"
-  local target
+  local fn_arn="arn:aws:lambda:$REGION:$account:function:$WD_FUNCTION" target
   target="$(python3 -c 'import json,sys; print(json.dumps({"Arn":sys.argv[1],"RoleArn":sys.argv[2],"Input":json.dumps({"infra_id":sys.argv[3],"region":sys.argv[4]})}))' \
     "$fn_arn" "arn:aws:iam::$account:role${WD_PATH}$WD_SCHED_ROLE" "$infra" "$REGION")"
   aws_r scheduler delete-schedule --name "$WD_SCHEDULE" >/dev/null 2>&1 || true
-  aws_r scheduler create-schedule --name "$WD_SCHEDULE" --schedule-expression "at(${deadline%Z})" \
-    --schedule-expression-timezone UTC --flexible-time-window Mode=OFF --target "$target" \
-    --action-after-completion NONE >/dev/null
+  # Updated trust policies also take a few seconds to propagate to EventBridge Scheduler.
+  rc=1
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    if aws_r scheduler create-schedule --name "$WD_SCHEDULE" --schedule-expression "at(${deadline%Z})" \
+      --schedule-expression-timezone UTC --flexible-time-window Mode=OFF --target "$target" \
+      --action-after-completion NONE >/dev/null 2>"$tmp/err"; then
+      rc=0
+      break
+    fi
+    sleep 6
+  done
+  ((rc == 0)) || cat "$tmp/err" >&2
   rm -rf "$tmp"
+  ((rc == 0)) || return 1
   ok "schedule $WD_SCHEDULE -> $WD_FUNCTION at $deadline UTC"
 }
 
