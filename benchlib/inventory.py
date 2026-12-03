@@ -70,8 +70,8 @@ def parse_smi_xml(text: str) -> dict:
             "addressing_mode": _t(g, "addressing_mode"),
             "pcie_gen_current": _t(g, "pci/pci_gpu_link_info/pcie_gen/current_link_gen"),
             "pcie_gen_max": _t(g, "pci/pci_gpu_link_info/pcie_gen/max_link_gen"),
-            "pcie_width_current": _t(g, "pci/pci_gpu_link_info/link_widths/current_link_width"),
-            "pcie_width_max": _t(g, "pci/pci_gpu_link_info/link_widths/max_link_width"),
+            "pcie_width_current": (_t(g, "pci/pci_gpu_link_info/link_widths/current_link_width") or "").rstrip("x") or None,
+            "pcie_width_max": (_t(g, "pci/pci_gpu_link_info/link_widths/max_link_width") or "").rstrip("x") or None,
             "power_limit": _t(g, "gpu_power_readings/current_power_limit") or _t(g, "power_readings/power_limit"),
             "power_limit_default": _t(g, "gpu_power_readings/default_power_limit") or _t(g, "power_readings/default_power_limit"),
             "clocks_max_sm": _t(g, "max_clocks/sm_clock"),
@@ -144,6 +144,9 @@ def parse_nvlink(text: str) -> dict:
 def split_sections(text: str) -> dict:
     out: dict = {}
     cur = None
+    # A command whose output lacks a final newline (rpm-ostree --json) glues the next header onto
+    # its last line; split such headers back onto their own line.
+    text = re.sub(r"(?<=[^\n])### ([a-z0-9-]+)$", r"\n### \1", text, flags=re.M)
     for line in text.splitlines():
         m = re.match(r"^### (\S+)$", line)
         if m:
@@ -167,14 +170,15 @@ def parse_node_facts(text: str) -> dict:
         return {}
     facts: dict = {}
     osr = dict(re.findall(r'^(\w+)="?(.*?)"?$', s.get("os-release", ""), re.M))
-    facts["os"] = {"name": osr.get("NAME"), "version": osr.get("VERSION"), "rhel_version": osr.get("RHEL_VERSION"),
+    facts["os"] = {"name": osr.get("NAME"), "version": osr.get("VERSION"), "rhel_version": osr.get("RHEL_VERSION") or osr.get("REDHAT_SUPPORT_PRODUCT_VERSION"),
                    "openshift_version": osr.get("OPENSHIFT_VERSION"), "ostree_version": osr.get("OSTREE_VERSION")}
     ro = _json_or_none(s.get("rpm-ostree", ""))
     if ro and ro.get("deployments"):
         d = ro["deployments"][0]
         facts["os"]["deployment"] = {"version": d.get("version"), "checksum": d.get("checksum"),
                                      "layered_packages": d.get("requested-packages") or [],
-                                     "local_overrides": bool(d.get("requested-base-removals") or d.get("base-local-replacements"))}
+                                     "local_overrides": bool(d.get("requested-base-removals") or d.get("requested-base-local-replacements")
+                                                            or d.get("base-local-replacements"))}
     facts["kernel"] = s.get("uname", "").split()[2] if len(s.get("uname", "").split()) > 2 else None
     facts["kernel_cmdline"] = s.get("cmdline")
     cpu = _json_or_none(s.get("lscpu", ""))
@@ -368,8 +372,8 @@ def summary(inv: dict) -> str:
             for gpu in smi.get("gpus", []):
                 out.append(f"  - {gpu['pci_bus_id']}: {gpu['name']} ({gpu.get('architecture')}), {gpu.get('memory_total')}, "
                            f"PCIe gen {gpu.get('pcie_gen_current')}/{gpu.get('pcie_gen_max')} "
-                           f"x{gpu.get('pcie_width_current')}/{gpu.get('pcie_width_max')}, NUMA {gpu.get('numa_node')}, "
-                           f"MIG {gpu.get('mig_mode')}, ECC {gpu.get('ecc_mode')}, power limit {gpu.get('power_limit')}")
+                           f"x{gpu.get('pcie_width_current')}/x{gpu.get('pcie_width_max')} (current/max), NUMA {gpu.get('numa_node')}, "
+                           f"MIG {gpu.get('mig_mode') or 'not supported'}, ECC {gpu.get('ecc_mode')}, power limit {gpu.get('power_limit')}")
         else:
             out.append("- nvidia-smi: not collected (no driver pod on the node?)")
         if topo:
@@ -383,7 +387,7 @@ def summary(inv: dict) -> str:
             out.append(f"- CPU: {cpu.get('Model name')}, {cpu.get('Socket(s)')} socket(s), {cpu.get('CPU(s)')} CPUs, "
                        f"{cpu.get('NUMA node(s)')} NUMA node(s); memory {round((host.get('memory_kb') or 0) / 1048576, 1)} GiB")
             out.append(f"- Layered packages: {', '.join(dep.get('layered_packages') or []) or 'none'}; "
-                       f"local overrides: {dep.get('local_overrides')}")
+                       f"local overrides: {'yes' if dep.get('local_overrides') else 'none'}")
             out.append(f"- Kernel module: {'open' if host.get('open_kernel_module') else 'proprietary' if host.get('open_kernel_module') is False else 'unknown'}"
                        f"; modules loaded: {', '.join(host.get('kernel_modules') or []) or 'none'}")
             out.append(f"- SELinux {host['selinux'].get('mode')}, container_use_devices {host['selinux'].get('container_use_devices')}; "

@@ -51,7 +51,7 @@ class Inventory(unittest.TestCase):
     def test_smi(self):
         s = inventory.parse_smi_xml(SMI)
         g = s["gpus"][0]
-        self.assertEqual((g["name"], g["memory_total"], g["pcie_width_max"]), ("NVIDIA L4", "23034 MiB", "16x"))
+        self.assertEqual((g["name"], g["memory_total"], g["pcie_width_max"]), ("NVIDIA L4", "23034 MiB", "16"))
         self.assertIsNone(g["mig_mode"])
 
     def test_node_facts(self):
@@ -78,6 +78,16 @@ class Inventory(unittest.TestCase):
             self.assertIn("NVIDIA L4", text)
             self.assertIn("ClusterPolicy: not found", text)
             json.dumps(inv)
+
+
+
+class SectionSplitting(unittest.TestCase):
+    def test_header_glued_to_output_without_final_newline(self):
+        # rpm-ostree status --json ends without a newline; captured on RHCOS 9.6 (OCP 4.20).
+        text = '### rpm-ostree\n{\n  "deployments": []\n}### uname\nLinux n1 5.14.0-570.154.1.el9_6.x86_64 #1 SMP x86_64 GNU/Linux\n'
+        s = inventory.split_sections(text)
+        self.assertEqual(s["rpm-ostree"], '{\n  "deployments": []\n}')
+        self.assertEqual(inventory.parse_node_facts(text)["kernel"], "5.14.0-570.154.1.el9_6.x86_64")
 
 
 if __name__ == "__main__":

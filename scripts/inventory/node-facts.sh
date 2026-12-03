@@ -3,7 +3,12 @@
 # Prints "### <section>" headers followed by raw command output; benchlib/inventory.py parses it.
 # Nothing here writes to the host.
 sec() { printf '### %s\n' "$1"; }
-run() { "$@" 2>&1 || true; }
+# Output always ends with exactly one newline, so the next section header starts its own line.
+run() {
+  local out
+  out="$("$@" 2>&1)" || true
+  printf '%s\n' "$out"
+}
 
 sec os-release
 run cat /etc/os-release
