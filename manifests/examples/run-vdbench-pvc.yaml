@@ -1,0 +1,322 @@
+# Rendered by scripts/dev/render-examples.sh: ./bench run vdbench --profile vdbench --node worker-gpu-0
+# Example values (node names, image digests, cluster id) are placeholders.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rgb-vdbench-3865035d
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+    rhcos-gpu-bench.io/run: 3865035d
+  namespace: rhcos-gpu-bench
+data:
+  entry.sh: |
+    #!/bin/sh
+    # rhcos-gpu-bench run wrapper. POSIX sh: runs in UBI images, the NGC image and on RHCOS hosts.
+    #
+    # Inputs (environment):
+    #   BENCH_CMD                 command line to run (executed with sh -c)
+    #   BENCH_RESULTS             result directory (default /results)
+    #   BENCH_TIMEOUT             seconds before the benchmark is terminated (default 3600)
+    #   BENCH_TELEMETRY_INTERVAL  nvidia-smi sampling interval in seconds (default 1; 0 disables)
+    #   BENCH_NVIDIA_SMI          nvidia-smi to use (default: nvidia-smi from PATH)
+    #   BENCH_WAIT_COLLECT        seconds to wait for the collector after finishing (default 0).
+    #                             The Kubernetes mode uses this so files can be copied out of a
+    #                             pod that would otherwise exit and take its emptyDir with it.
+    #   BENCH_WORKDIR             directory to run the command in (default: BENCH_RESULTS)
+    #
+    # Outputs in BENCH_RESULTS: stdout.log, stderr.log, exit_code, started_at, finished_at,
+    # telemetry.csv, nvidia-smi-{before,after}.xml, topology.txt, wrapper.log
+    set -u
+    R="${BENCH_RESULTS:-/results}"
+    mkdir -p "$R"
+    SMI="${BENCH_NVIDIA_SMI:-nvidia-smi}"
+    INTERVAL="${BENCH_TELEMETRY_INTERVAL:-1}"
+    LOG="$R/wrapper.log"
+    note() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$LOG" >&2; }
+
+    [ -n "${BENCH_CMD:-}" ] || {
+      note "BENCH_CMD is empty"
+      exit 2
+    }
+    printf '%s\n' "$BENCH_CMD" >"$R/command.txt"
+    {
+      uname -a
+      id
+      cat /etc/os-release 2>/dev/null
+    } >"$R/environment.txt" 2>&1
+    env | grep -E '^(NCCL_|UCX_|OMPI_|HPL_|CUDA_|NVIDIA_|OPAL_|LD_LIBRARY_PATH=|PATH=)' | sort >"$R/environment-vars.txt"
+
+    HAVE_SMI=0
+    if "$SMI" -L >"$R/gpus.txt" 2>&1; then
+      HAVE_SMI=1
+      "$SMI" -q -x >"$R/nvidia-smi-before.xml" 2>>"$LOG"
+      "$SMI" topo -m >"$R/topology.txt" 2>&1
+      "$SMI" nvlink -s >"$R/nvlink.txt" 2>&1 || true
+    else
+      note "nvidia-smi not usable ($SMI); no GPU telemetry"
+    fi
+
+    TPID=""
+    if [ "$HAVE_SMI" = 1 ] && [ "$INTERVAL" != 0 ]; then
+      # Field names differ between driver branches (clocks_throttle_reasons -> clocks_event_reasons).
+      # Keep only fields this driver accepts instead of failing the whole query.
+      fields=""
+      for f in timestamp index uuid pstate utilization.gpu utilization.memory memory.used memory.total \
+        temperature.gpu temperature.memory power.draw power.limit clocks.sm clocks.mem clocks.max.sm \
+        clocks_event_reasons.active clocks_throttle_reasons.active \
+        clocks_event_reasons.sw_power_cap clocks_event_reasons.hw_slowdown \
+        clocks_event_reasons.hw_thermal_slowdown clocks_event_reasons.sw_thermal_slowdown \
+        ecc.errors.corrected.volatile.total ecc.errors.uncorrected.volatile.total \
+        pcie.link.gen.current pcie.link.width.current; do
+        if "$SMI" --query-gpu="$f" --format=csv,noheader >/dev/null 2>&1; then
+          fields="${fields:+$fields,}$f"
+        fi
+      done
+      printf '%s\n' "$fields" >"$R/telemetry.fields"
+      "$SMI" --query-gpu="$fields" --format=csv,nounits -l "$INTERVAL" >"$R/telemetry.csv" 2>>"$LOG" &
+      TPID=$!
+    fi
+
+    TIMEOUT="${BENCH_TIMEOUT:-3600}"
+    cd "${BENCH_WORKDIR:-$R}" || exit 2
+    date -u +%Y-%m-%dT%H:%M:%SZ >"$R/started_at"
+    note "start (timeout ${TIMEOUT}s): $BENCH_CMD"
+    if command -v timeout >/dev/null 2>&1; then
+      set -- timeout --signal=TERM --kill-after=60 "$TIMEOUT" sh -c "$BENCH_CMD"
+    else
+      set -- sh -c "$BENCH_CMD"
+    fi
+    # stdout goes to the file and to the container log at the same time; the exit status is kept
+    # through a file because POSIX sh has no pipefail.
+    {
+      "$@" 2>"$R/stderr.log"
+      echo $? >"$R/exit_code"
+    } | tee "$R/stdout.log"
+    RC="$(cat "$R/exit_code" 2>/dev/null || echo 255)"
+    date -u +%Y-%m-%dT%H:%M:%SZ >"$R/finished_at"
+    [ "$RC" = 124 ] && note "benchmark hit the ${TIMEOUT}s timeout"
+    note "finished with exit code $RC"
+
+    [ -n "$TPID" ] && kill "$TPID" 2>/dev/null
+    [ "$HAVE_SMI" = 1 ] && "$SMI" -q -x >"$R/nvidia-smi-after.xml" 2>>"$LOG"
+    touch "$R/.done"
+
+    WAIT="${BENCH_WAIT_COLLECT:-0}"
+    if [ "$WAIT" -gt 0 ]; then
+      note "waiting up to ${WAIT}s for result collection"
+      i=0
+      while [ "$i" -lt "$WAIT" ] && [ ! -f "$R/.collected" ]; do
+        sleep 2
+        i=$((i + 2))
+      done
+    fi
+    exit "$RC"
+  kubexec.sh: |
+    #!/bin/sh
+    # Open MPI remote launch agent (OMPI_MCA_plm_rsh_agent) for multi-node runs on Kubernetes.
+    # mpirun calls: kubexec.sh <host> <orted command...>. The host is a worker pod name; the
+    # launcher pod's service account may only exec into pods of its own namespace (see bench setup).
+    # Using exec instead of sshd keeps worker pods under restricted-v2.
+    set -eu
+    host="$1"
+    shift
+    : "${BENCH_OC:=/opt/rhcos-gpu-bench/tools/oc}"
+    exec "$BENCH_OC" exec -i "$host" -c bench -- /bin/sh -c "$*"
+  file--vdbench.params: |
+    * generated by rhcos-gpu-bench. Files only, inside a dedicated anchor directory.
+    fsd=fsd1,anchor=/data/vdbench,depth=1,width=1,files=32,size=4g,openflags=o_direct
+    fwd=fwd-seq-read,fsd=fsd1,operation=read,fileio=sequential,fileselect=random,xfersize=4k,threads=1
+    fwd=fwd-seq-write,fsd=fsd1,operation=write,fileio=sequential,fileselect=random,xfersize=4k,threads=1
+    fwd=fwd-rand-read,fsd=fsd1,operation=read,fileio=random,fileselect=random,xfersize=4k,threads=1
+    fwd=fwd-rand-write,fsd=fsd1,operation=write,fileio=random,fileselect=random,xfersize=4k,threads=1
+    rd=format,fwd=fwd-seq-read,fwdrate=max,format=only,elapsed=600,interval=10
+    rd=rd-seq-read,fwd=fwd-seq-read,fwdrate=max,format=no,elapsed=120,interval=10,forxfersize=(4k,64k,1m),forthreads=(1,8,32)
+    rd=rd-seq-write,fwd=fwd-seq-write,fwdrate=max,format=no,elapsed=120,interval=10,forxfersize=(4k,64k,1m),forthreads=(1,8,32)
+    rd=rd-rand-read,fwd=fwd-rand-read,fwdrate=max,format=no,elapsed=120,interval=10,forxfersize=(4k,64k,1m),forthreads=(1,8,32)
+    rd=rd-rand-write,fwd=fwd-rand-write,fwdrate=max,format=no,elapsed=120,interval=10,forxfersize=(4k,64k,1m),forthreads=(1,8,32)
+  run-spec.json: |
+    {
+      "run_id": "20261204T000000Z-vdbench-pvc",
+      "benchmark": "vdbench",
+      "profile_name": "vdbench",
+      "profile": {
+        "BENCHMARK": "vdbench",
+        "LOAD": "sustained",
+        "VDB_TARGET": "pvc",
+        "VDB_STORAGE_CLASS": "",
+        "VDB_PVC_SIZE": "200Gi",
+        "VDB_PVC": "",
+        "VDB_HOST_DIR": "",
+        "VDB_WORKLOADS": "seq-read,seq-write,rand-read,rand-write",
+        "VDB_XFERSIZES": "4k,64k,1m",
+        "VDB_THREADS": "1,8,32",
+        "VDB_FILES": "32",
+        "VDB_FILE_SIZE": "4g",
+        "VDB_ELAPSED": "120",
+        "VDB_INTERVAL": "10",
+        "VDB_DIRECT": "1"
+      },
+      "mode": "job",
+      "nodes": [
+        "worker-gpu-0"
+      ],
+      "gpu_count": 0,
+      "gpus": [],
+      "gpu_profile": {},
+      "image_key": "IMAGE_VDBENCH",
+      "image": "registry.example.com/rhcos-gpu-bench/vdbench@sha256:0000000000000000000000000000000000000000000000000000000000000003",
+      "command": "vdbench -f /opt/rhcos-gpu-bench/files/vdbench.params -o ${BENCH_RESULTS}/vdbench-output",
+      "env": {},
+      "files": {
+        "vdbench.params": "* generated by rhcos-gpu-bench. Files only, inside a dedicated anchor directory.\nfsd=fsd1,anchor=/data/vdbench,depth=1,width=1,files=32,size=4g,openflags=o_direct\nfwd=fwd-seq-read,fsd=fsd1,operation=read,fileio=sequential,fileselect=random,xfersize=4k,threads=1\nfwd=fwd-seq-write,fsd=fsd1,operation=write,fileio=sequential,fileselect=random,xfersize=4k,threads=1\nfwd=fwd-rand-read,fsd=fsd1,operation=read,fileio=random,fileselect=random,xfersize=4k,threads=1\nfwd=fwd-rand-write,fsd=fsd1,operation=write,fileio=random,fileselect=random,xfersize=4k,threads=1\nrd=format,fwd=fwd-seq-read,fwdrate=max,format=only,elapsed=600,interval=10\nrd=rd-seq-read,fwd=fwd-seq-read,fwdrate=max,format=no,elapsed=120,interval=10,forxfersize=(4k,64k,1m),forthreads=(1,8,32)\nrd=rd-seq-write,fwd=fwd-seq-write,fwdrate=max,format=no,elapsed=120,interval=10,forxfersize=(4k,64k,1m),forthreads=(1,8,32)\nrd=rd-rand-read,fwd=fwd-rand-read,fwdrate=max,format=no,elapsed=120,interval=10,forxfersize=(4k,64k,1m),forthreads=(1,8,32)\nrd=rd-rand-write,fwd=fwd-rand-write,fwdrate=max,format=no,elapsed=120,interval=10,forxfersize=(4k,64k,1m),forthreads=(1,8,32)\n"
+      },
+      "timeout": 14400,
+      "load": "sustained",
+      "needs_gpu": false,
+      "shm": "8Gi",
+      "cpu": "",
+      "memory": "",
+      "security": "restricted",
+      "storage": {
+        "target": "pvc",
+        "storage_class": "",
+        "size": "200Gi",
+        "pvc": ""
+      },
+      "supported_modes": [
+        "job",
+        "podman",
+        "host"
+      ],
+      "result_class": "vdbench-pvc",
+      "hpl": null,
+      "transport": null,
+      "notes": []
+    }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: rgb-vdbench-3865035d
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+    rhcos-gpu-bench.io/run: 3865035d
+    rhcos-gpu-bench.io/benchmark: vdbench
+    rhcos-gpu-bench.io/test-volume: "true"
+  namespace: rhcos-gpu-bench
+spec:
+  accessModes:
+    - ReadWriteOnce
+  volumeMode: Filesystem
+  resources:
+    requests:
+      storage: 200Gi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rgb-vdbench-3865035d
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+    rhcos-gpu-bench.io/run: 3865035d
+    rhcos-gpu-bench.io/benchmark: vdbench
+  namespace: rhcos-gpu-bench
+  annotations:
+    rhcos-gpu-bench.io/run-id: 20261204T000000Z-vdbench-pvc
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 17100
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: rhcos-gpu-bench
+        rhcos-gpu-bench.io/run: 3865035d
+        rhcos-gpu-bench.io/benchmark: vdbench
+    spec:
+      serviceAccountName: rhcos-gpu-bench-runner
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchFields:
+                  - key: metadata.name
+                    operator: In
+                    values:
+                      - worker-gpu-0
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bench
+          image: registry.example.com/rhcos-gpu-bench/vdbench@sha256:0000000000000000000000000000000000000000000000000000000000000003
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - /opt/rhcos-gpu-bench/run/entry.sh
+          env:
+            - name: BENCH_CMD
+              value: "vdbench -f /opt/rhcos-gpu-bench/files/vdbench.params -o ${BENCH_RESULTS}/vdbench-output"
+            - name: BENCH_RESULTS
+              value: /results
+            - name: BENCH_TIMEOUT
+              value: "14400"
+            - name: BENCH_WAIT_COLLECT
+              value: "900"
+            - name: BENCH_TELEMETRY_INTERVAL
+              value: "1"
+            - name: HOME
+              value: /tmp
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: bench
+              mountPath: /opt/rhcos-gpu-bench/run
+            - name: results
+              mountPath: /results
+            - name: dshm
+              mountPath: /dev/shm
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: bench
+          configMap:
+            name: rgb-vdbench-3865035d
+            items:
+              - key: entry.sh
+                path: entry.sh
+                mode: 493
+              - key: kubexec.sh
+                path: kubexec.sh
+                mode: 493
+              - key: run-spec.json
+                path: run-spec.json
+              - key: file--vdbench.params
+                path: files/vdbench.params
+        - name: results
+          emptyDir: {}
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Gi
+        - name: data
+          persistentVolumeClaim:
+            claimName: rgb-vdbench-3865035d

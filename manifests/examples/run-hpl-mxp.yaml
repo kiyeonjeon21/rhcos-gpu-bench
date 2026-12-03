@@ -1,0 +1,315 @@
+# Rendered by scripts/dev/render-examples.sh: ./bench run hpl-mxp --profile hpl-mxp --node worker-gpu-0
+# Example values (node names, image digests, cluster id) are placeholders.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rgb-hpl-mxp-59994fa5
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+    rhcos-gpu-bench.io/run: 59994fa5
+  namespace: rhcos-gpu-bench
+data:
+  entry.sh: |
+    #!/bin/sh
+    # rhcos-gpu-bench run wrapper. POSIX sh: runs in UBI images, the NGC image and on RHCOS hosts.
+    #
+    # Inputs (environment):
+    #   BENCH_CMD                 command line to run (executed with sh -c)
+    #   BENCH_RESULTS             result directory (default /results)
+    #   BENCH_TIMEOUT             seconds before the benchmark is terminated (default 3600)
+    #   BENCH_TELEMETRY_INTERVAL  nvidia-smi sampling interval in seconds (default 1; 0 disables)
+    #   BENCH_NVIDIA_SMI          nvidia-smi to use (default: nvidia-smi from PATH)
+    #   BENCH_WAIT_COLLECT        seconds to wait for the collector after finishing (default 0).
+    #                             The Kubernetes mode uses this so files can be copied out of a
+    #                             pod that would otherwise exit and take its emptyDir with it.
+    #   BENCH_WORKDIR             directory to run the command in (default: BENCH_RESULTS)
+    #
+    # Outputs in BENCH_RESULTS: stdout.log, stderr.log, exit_code, started_at, finished_at,
+    # telemetry.csv, nvidia-smi-{before,after}.xml, topology.txt, wrapper.log
+    set -u
+    R="${BENCH_RESULTS:-/results}"
+    mkdir -p "$R"
+    SMI="${BENCH_NVIDIA_SMI:-nvidia-smi}"
+    INTERVAL="${BENCH_TELEMETRY_INTERVAL:-1}"
+    LOG="$R/wrapper.log"
+    note() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" | tee -a "$LOG" >&2; }
+
+    [ -n "${BENCH_CMD:-}" ] || {
+      note "BENCH_CMD is empty"
+      exit 2
+    }
+    printf '%s\n' "$BENCH_CMD" >"$R/command.txt"
+    {
+      uname -a
+      id
+      cat /etc/os-release 2>/dev/null
+    } >"$R/environment.txt" 2>&1
+    env | grep -E '^(NCCL_|UCX_|OMPI_|HPL_|CUDA_|NVIDIA_|OPAL_|LD_LIBRARY_PATH=|PATH=)' | sort >"$R/environment-vars.txt"
+
+    HAVE_SMI=0
+    if "$SMI" -L >"$R/gpus.txt" 2>&1; then
+      HAVE_SMI=1
+      "$SMI" -q -x >"$R/nvidia-smi-before.xml" 2>>"$LOG"
+      "$SMI" topo -m >"$R/topology.txt" 2>&1
+      "$SMI" nvlink -s >"$R/nvlink.txt" 2>&1 || true
+    else
+      note "nvidia-smi not usable ($SMI); no GPU telemetry"
+    fi
+
+    TPID=""
+    if [ "$HAVE_SMI" = 1 ] && [ "$INTERVAL" != 0 ]; then
+      # Field names differ between driver branches (clocks_throttle_reasons -> clocks_event_reasons).
+      # Keep only fields this driver accepts instead of failing the whole query.
+      fields=""
+      for f in timestamp index uuid pstate utilization.gpu utilization.memory memory.used memory.total \
+        temperature.gpu temperature.memory power.draw power.limit clocks.sm clocks.mem clocks.max.sm \
+        clocks_event_reasons.active clocks_throttle_reasons.active \
+        clocks_event_reasons.sw_power_cap clocks_event_reasons.hw_slowdown \
+        clocks_event_reasons.hw_thermal_slowdown clocks_event_reasons.sw_thermal_slowdown \
+        ecc.errors.corrected.volatile.total ecc.errors.uncorrected.volatile.total \
+        pcie.link.gen.current pcie.link.width.current; do
+        if "$SMI" --query-gpu="$f" --format=csv,noheader >/dev/null 2>&1; then
+          fields="${fields:+$fields,}$f"
+        fi
+      done
+      printf '%s\n' "$fields" >"$R/telemetry.fields"
+      "$SMI" --query-gpu="$fields" --format=csv,nounits -l "$INTERVAL" >"$R/telemetry.csv" 2>>"$LOG" &
+      TPID=$!
+    fi
+
+    TIMEOUT="${BENCH_TIMEOUT:-3600}"
+    cd "${BENCH_WORKDIR:-$R}" || exit 2
+    date -u +%Y-%m-%dT%H:%M:%SZ >"$R/started_at"
+    note "start (timeout ${TIMEOUT}s): $BENCH_CMD"
+    if command -v timeout >/dev/null 2>&1; then
+      set -- timeout --signal=TERM --kill-after=60 "$TIMEOUT" sh -c "$BENCH_CMD"
+    else
+      set -- sh -c "$BENCH_CMD"
+    fi
+    # stdout goes to the file and to the container log at the same time; the exit status is kept
+    # through a file because POSIX sh has no pipefail.
+    {
+      "$@" 2>"$R/stderr.log"
+      echo $? >"$R/exit_code"
+    } | tee "$R/stdout.log"
+    RC="$(cat "$R/exit_code" 2>/dev/null || echo 255)"
+    date -u +%Y-%m-%dT%H:%M:%SZ >"$R/finished_at"
+    [ "$RC" = 124 ] && note "benchmark hit the ${TIMEOUT}s timeout"
+    note "finished with exit code $RC"
+
+    [ -n "$TPID" ] && kill "$TPID" 2>/dev/null
+    [ "$HAVE_SMI" = 1 ] && "$SMI" -q -x >"$R/nvidia-smi-after.xml" 2>>"$LOG"
+    touch "$R/.done"
+
+    WAIT="${BENCH_WAIT_COLLECT:-0}"
+    if [ "$WAIT" -gt 0 ]; then
+      note "waiting up to ${WAIT}s for result collection"
+      i=0
+      while [ "$i" -lt "$WAIT" ] && [ ! -f "$R/.collected" ]; do
+        sleep 2
+        i=$((i + 2))
+      done
+    fi
+    exit "$RC"
+  kubexec.sh: |
+    #!/bin/sh
+    # Open MPI remote launch agent (OMPI_MCA_plm_rsh_agent) for multi-node runs on Kubernetes.
+    # mpirun calls: kubexec.sh <host> <orted command...>. The host is a worker pod name; the
+    # launcher pod's service account may only exec into pods of its own namespace (see bench setup).
+    # Using exec instead of sshd keeps worker pods under restricted-v2.
+    set -eu
+    host="$1"
+    shift
+    : "${BENCH_OC:=/opt/rhcos-gpu-bench/tools/oc}"
+    exec "$BENCH_OC" exec -i "$host" -c bench -- /bin/sh -c "$*"
+  run-spec.json: |
+    {
+      "run_id": "20261204T000000Z-hpl-mxp",
+      "benchmark": "hpl-mxp",
+      "profile_name": "hpl-mxp",
+      "profile": {
+        "BENCHMARK": "hpl-mxp",
+        "LOAD": "sustained",
+        "HPL_MEM_FRACTION": "0.80",
+        "HPL_NB": "auto"
+      },
+      "mode": "job",
+      "nodes": [
+        "worker-gpu-0"
+      ],
+      "gpu_count": 4,
+      "gpus": [
+        {
+          "index": 0,
+          "name": "NVIDIA L4",
+          "memory_mib": 23034,
+          "compute_cap": "8.9",
+          "uuid": "GPU-00000000-2222-3333-4444-555555555555"
+        },
+        {
+          "index": 1,
+          "name": "NVIDIA L4",
+          "memory_mib": 23034,
+          "compute_cap": "8.9",
+          "uuid": "GPU-00000001-2222-3333-4444-555555555555"
+        },
+        {
+          "index": 2,
+          "name": "NVIDIA L4",
+          "memory_mib": 23034,
+          "compute_cap": "8.9",
+          "uuid": "GPU-00000002-2222-3333-4444-555555555555"
+        },
+        {
+          "index": 3,
+          "name": "NVIDIA L4",
+          "memory_mib": 23034,
+          "compute_cap": "8.9",
+          "uuid": "GPU-00000003-2222-3333-4444-555555555555"
+        }
+      ],
+      "gpu_profile": {
+        "MATCH": "NVIDIA L4",
+        "ARCH": "ada",
+        "COMPUTE_CAP": "8.9",
+        "OPEN_KERNEL_MODULES_REQUIRED": "no",
+        "HPC_BENCHMARKS": "yes",
+        "FP64_EMULATION": "no",
+        "VALIDATED": "no",
+        "NOTES": "AWS g6. Smoke-test GPU for this toolkit. Low FP64 throughput by design; HPL is functional only. PCIe, no NVLink.",
+        "PROFILE": "l4"
+      },
+      "image_key": "IMAGE_HPC_BENCHMARKS",
+      "image": "nvcr.io/nvidia/hpc-benchmarks:26.02.01@sha256:848d0dede0058d7fd5aff6a25d4282412090a72a7d6b524ac3aba781331524e7",
+      "command": "mpirun --bind-to none -np 4 /workspace/hpl-mxp.sh --gpu-affinity 0:1:2:3 --n 96256 --nb 2048 --nprow 2 --npcol 2 --nporder row",
+      "env": {},
+      "files": {},
+      "timeout": 7200,
+      "load": "sustained",
+      "needs_gpu": true,
+      "shm": "16Gi",
+      "cpu": "",
+      "memory": "77Gi",
+      "security": "restricted",
+      "storage": null,
+      "supported_modes": [
+        "job",
+        "podman"
+      ],
+      "result_class": "hpl-mxp",
+      "hpl": {
+        "N": 96256,
+        "NB": 2048,
+        "P": 2,
+        "Q": 2,
+        "gpus": 4,
+        "mem_fraction": "0.80"
+      },
+      "transport": null,
+      "notes": []
+    }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rgb-hpl-mxp-59994fa5
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+    rhcos-gpu-bench.io/run: 59994fa5
+    rhcos-gpu-bench.io/benchmark: hpl-mxp
+  namespace: rhcos-gpu-bench
+  annotations:
+    rhcos-gpu-bench.io/run-id: 20261204T000000Z-hpl-mxp
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 9900
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: rhcos-gpu-bench
+        rhcos-gpu-bench.io/run: 59994fa5
+        rhcos-gpu-bench.io/benchmark: hpl-mxp
+    spec:
+      serviceAccountName: rhcos-gpu-bench-runner
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchFields:
+                  - key: metadata.name
+                    operator: In
+                    values:
+                      - worker-gpu-0
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bench
+          image: nvcr.io/nvidia/hpc-benchmarks:26.02.01@sha256:848d0dede0058d7fd5aff6a25d4282412090a72a7d6b524ac3aba781331524e7
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - /opt/rhcos-gpu-bench/run/entry.sh
+          env:
+            - name: BENCH_CMD
+              value: mpirun --bind-to none -np 4 /workspace/hpl-mxp.sh --gpu-affinity 0:1:2:3 --n 96256 --nb 2048 --nprow 2 --npcol 2 --nporder row
+            - name: BENCH_RESULTS
+              value: /results
+            - name: BENCH_TIMEOUT
+              value: "7200"
+            - name: BENCH_WAIT_COLLECT
+              value: "900"
+            - name: BENCH_TELEMETRY_INTERVAL
+              value: "1"
+            - name: HOME
+              value: /tmp
+          resources:
+            requests:
+              cpu: "1"
+              memory: 77Gi
+            limits:
+              nvidia.com/gpu: 4
+              memory: 77Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: bench
+              mountPath: /opt/rhcos-gpu-bench/run
+            - name: results
+              mountPath: /results
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: bench
+          configMap:
+            name: rgb-hpl-mxp-59994fa5
+            items:
+              - key: entry.sh
+                path: entry.sh
+                mode: 493
+              - key: kubexec.sh
+                path: kubexec.sh
+                mode: 493
+              - key: run-spec.json
+                path: run-spec.json
+        - name: results
+          emptyDir: {}
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Gi

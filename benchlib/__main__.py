@@ -19,6 +19,10 @@ COMMAND_MODULES = [
     "pricing",
     "awsscan",
     "machineset",
+    "benchmarks",
+    "manifests",
+    "parse",
+    "runrecord",
 ]
 
 

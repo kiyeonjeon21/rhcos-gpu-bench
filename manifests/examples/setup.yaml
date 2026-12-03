@@ -1,0 +1,70 @@
+# Rendered by scripts/dev/render-examples.sh: ./bench setup (no optional features)
+# Example values (node names, image digests, cluster id) are placeholders.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rhcos-gpu-bench
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+    rhcos-gpu-bench.io/enabled: "true"
+    openshift.io/cluster-monitoring: "false"
+  annotations:
+    rhcos-gpu-bench.io/cluster-id: 00000000-0000-0000-0000-000000000000
+    rhcos-gpu-bench.io/features: none
+    openshift.io/description: rhcos-gpu-bench benchmark workloads
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rhcos-gpu-bench-runner
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+  namespace: rhcos-gpu-bench
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rhcos-gpu-bench-launcher
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+  namespace: rhcos-gpu-bench
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: rhcos-gpu-bench-launcher
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+  namespace: rhcos-gpu-bench
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - ""
+    resources:
+      - pods/exec
+    verbs:
+      - create
+      - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rhcos-gpu-bench-launcher
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+  namespace: rhcos-gpu-bench
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: rhcos-gpu-bench-launcher
+subjects:
+  - kind: ServiceAccount
+    name: rhcos-gpu-bench-launcher
+    namespace: rhcos-gpu-bench

@@ -1,0 +1,190 @@
+# Rendered by scripts/dev/render-examples.sh: ./bench setup host-modes privileged-diag rdma
+# Example values (node names, image digests, cluster id) are placeholders.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rhcos-gpu-bench
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+    rhcos-gpu-bench.io/enabled: "true"
+    openshift.io/cluster-monitoring: "false"
+  annotations:
+    rhcos-gpu-bench.io/cluster-id: 00000000-0000-0000-0000-000000000000
+    rhcos-gpu-bench.io/features: "host-modes,privileged-diag,rdma"
+    openshift.io/description: rhcos-gpu-bench benchmark workloads
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rhcos-gpu-bench-runner
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+  namespace: rhcos-gpu-bench
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rhcos-gpu-bench-launcher
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+  namespace: rhcos-gpu-bench
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: rhcos-gpu-bench-launcher
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+  namespace: rhcos-gpu-bench
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - ""
+    resources:
+      - pods/exec
+    verbs:
+      - create
+      - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rhcos-gpu-bench-launcher
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+  namespace: rhcos-gpu-bench
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: rhcos-gpu-bench-launcher
+subjects:
+  - kind: ServiceAccount
+    name: rhcos-gpu-bench-launcher
+    namespace: rhcos-gpu-bench
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rhcos-gpu-bench-node-agent
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+  namespace: rhcos-gpu-bench
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rhcos-gpu-bench-node-agent-scc-privileged
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+  namespace: rhcos-gpu-bench
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:privileged
+subjects:
+  - kind: ServiceAccount
+    name: rhcos-gpu-bench-node-agent
+    namespace: rhcos-gpu-bench
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rhcos-gpu-bench-diag
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+  namespace: rhcos-gpu-bench
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rhcos-gpu-bench-diag-scc-privileged
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+  namespace: rhcos-gpu-bench
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:privileged
+subjects:
+  - kind: ServiceAccount
+    name: rhcos-gpu-bench-diag
+    namespace: rhcos-gpu-bench
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rhcos-gpu-bench-rdma
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+  namespace: rhcos-gpu-bench
+---
+apiVersion: security.openshift.io/v1
+kind: SecurityContextConstraints
+metadata:
+  name: rhcos-gpu-bench-rdma
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+  annotations:
+    kubernetes.io/description: "rhcos-gpu-bench: restricted-v2 + IPC_LOCK for GPUDirect RDMA / NCCL IB"
+allowHostDirVolumePlugin: false
+allowHostIPC: false
+allowHostNetwork: false
+allowHostPID: false
+allowHostPorts: false
+allowPrivilegeEscalation: false
+allowPrivilegedContainer: false
+allowedCapabilities:
+  - IPC_LOCK
+  - NET_BIND_SERVICE
+defaultAddCapabilities: null
+fsGroup:
+  type: MustRunAs
+priority: null
+readOnlyRootFilesystem: false
+requiredDropCapabilities:
+  - KILL
+  - MKNOD
+  - SETUID
+  - SETGID
+runAsUser:
+  type: MustRunAsRange
+seLinuxContext:
+  type: MustRunAs
+seccompProfiles:
+  - runtime/default
+supplementalGroups:
+  type: RunAsAny
+users: []
+groups: []
+volumes:
+  - configMap
+  - csi
+  - downwardAPI
+  - emptyDir
+  - ephemeral
+  - persistentVolumeClaim
+  - projected
+  - secret
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rhcos-gpu-bench-rdma-scc-rhcos-gpu-bench-rdma
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+  namespace: rhcos-gpu-bench
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:rhcos-gpu-bench-rdma
+subjects:
+  - kind: ServiceAccount
+    name: rhcos-gpu-bench-rdma
+    namespace: rhcos-gpu-bench

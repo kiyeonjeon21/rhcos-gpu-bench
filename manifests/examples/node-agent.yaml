@@ -1,0 +1,49 @@
+# Rendered by scripts/dev/render-examples.sh: Mode A/B node agent (only with ./bench setup host-modes)
+# Example values (node names, image digests, cluster id) are placeholders.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: rgb-agent-example
+  labels:
+    app.kubernetes.io/part-of: rhcos-gpu-bench
+    rhcos-gpu-bench.io/role: node-agent
+  namespace: rhcos-gpu-bench
+spec:
+  serviceAccountName: rhcos-gpu-bench-node-agent
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  hostPID: true
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchFields:
+              - key: metadata.name
+                operator: In
+                values:
+                  - worker-gpu-0
+  tolerations:
+    - operator: Exists
+  activeDeadlineSeconds: 7200
+  containers:
+    - name: agent
+      image: quay.io/openshift-release-dev/ocp-v4.0-art-dev@sha256:0000000000000000000000000000000000000000000000000000000000000006
+      command:
+        - /bin/sh
+        - -c
+        - sleep 7200
+      securityContext:
+        privileged: true
+        runAsUser: 0
+      volumeMounts:
+        - name: host
+          mountPath: /host
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+  volumes:
+    - name: host
+      hostPath:
+        path: /
+        type: Directory
