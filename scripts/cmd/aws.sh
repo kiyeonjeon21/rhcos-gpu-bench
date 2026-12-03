@@ -195,7 +195,11 @@ _aws_create() {
   local start rc=0
   start=$(date +%s)
   head1 "openshift-install create cluster (35-45 min)"
-  openshift-install create cluster --dir="$CLUSTER_DIR" --log-level=info || rc=$?
+  # The installer prints the kubeadmin password at the end; it is in auth/kubeadmin-password.
+  set +e
+  openshift-install create cluster --dir="$CLUSTER_DIR" --log-level=info 2>&1 | py mask-stream
+  rc=${PIPESTATUS[0]}
+  set -e
   info "elapsed $((($(date +%s) - start) / 60)) min"
 
   if [[ -f "$CLUSTER_DIR/metadata.json" ]]; then
@@ -208,6 +212,7 @@ _aws_create() {
     return "$rc"
   fi
   ok "cluster ready: export KUBECONFIG=$CLUSTER_DIR/auth/kubeconfig"
+  info "console password: $CLUSTER_DIR/auth/kubeadmin-password (not printed)"
   info "next: ./bench setup, ./bench aws add-gpu, ./bench operators install"
 }
 
@@ -376,7 +381,10 @@ _aws_destroy() {
   fi
   confirm_typed "$CLUSTER_NAME" "This deletes the cluster and everything in it." || die "not confirmed"
   local rc=0
-  openshift-install destroy cluster --dir="$CLUSTER_DIR" --log-level=info || rc=$?
+  set +e
+  openshift-install destroy cluster --dir="$CLUSTER_DIR" --log-level=info 2>&1 | py mask-stream
+  rc=${PIPESTATUS[0]}
+  set -e
   ((rc == 0)) || die "destroy failed (exit $rc). Keep metadata.json and run ./bench aws destroy again."
   ledger_add destroyed 0 "openshift-install destroy cluster"
   _watchdog_disarm
@@ -441,7 +449,7 @@ _watchdog_arm() {
   _watchdog_names
   local infra account deadline tmp
   infra="$(cluster_infra_id)"
-  account="$(aws sts get-caller-identity --query Account --output text)"
+  account="$(aws_account_id)"
   deadline="$(_iso_in_hours "$CLUSTER_MAX_HOURS")"
   tmp="$(mktemp -d)"
   head1 "Arming hard TTL: terminate $infra instances at $deadline"
@@ -489,7 +497,7 @@ _watchdog_status() {
 _watchdog_disarm() {
   _watchdog_names
   local account
-  account="$(aws sts get-caller-identity --query Account --output text)"
+  account="$(aws_account_id)"
   aws_r scheduler delete-schedule --name "$WD_SCHEDULE" >/dev/null 2>&1 && ok "deleted schedule $WD_SCHEDULE" || true
   aws_r lambda delete-function --function-name "$WD_FUNCTION" >/dev/null 2>&1 && ok "deleted function $WD_FUNCTION" || true
   aws_r logs delete-log-group --log-group-name "/aws/lambda/$WD_FUNCTION" >/dev/null 2>&1 || true
@@ -527,7 +535,7 @@ _aws_budget() {
   require_aws_env
   : "${BUDGET_LIMIT:?set BUDGET_LIMIT in .env}" "${BUDGET_EMAIL:?set BUDGET_EMAIL in .env}"
   local account
-  account="$(aws sts get-caller-identity --query Account --output text)"
+  account="$(aws_account_id)"
   warn "AWS Budgets lag 8-24 h behind real usage. This is a backstop, not a spending limit."
   confirm "Create or replace monthly budget 'rhcos-gpu-bench' of \$$BUDGET_LIMIT?" || die "cancelled"
   aws budgets delete-budget --account-id "$account" --budget-name rhcos-gpu-bench >/dev/null 2>&1 || true

@@ -263,7 +263,13 @@ def _hpl_common(values, ctx, mxp: bool):
                         "Set HPL_FORCE_EMULATION=1 to try anyway.")
     p, q = process_grid(n_gpu, p_ge_q=(emulate == 2))
     total = sum(g["memory_mib"] for g in gpus[: ctx["gpu_count"]]) * (1 << 20) * max(1, len(ctx["nodes"]))
-    n = hpl_problem_size(total, _float(values, "HPL_MEM_FRACTION", 0.8), nb)
+    if values.get("HPL_N"):
+        # Explicit N, e.g. to repeat a published configuration. Still has to fit in GPU memory.
+        n = _int(values, "HPL_N", 0)
+        if n < nb or n * n * 8 > total * 0.95:
+            raise UserError(f"HPL_N={n} must be at least NB ({nb}) and its matrix must fit in 95% of GPU memory")
+    else:
+        n = hpl_problem_size(total, _float(values, "HPL_MEM_FRACTION", 0.8), nb)
     affinity = ":".join(str(i) for i in range(ctx["gpu_count"]))
     # Inside the NGC image, hpl.sh / hpl-mxp.sh pick each local rank's GPU from --gpu-affinity.
     launch = f"mpirun --bind-to none -np {n_gpu}"

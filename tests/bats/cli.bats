@@ -95,6 +95,20 @@ bench() { "$ROOT/bench" "$@"; }
   [[ "$output" == *"cannot pull"* ]]
 }
 
+@test "an existing PVC is only used when labelled as a test volume" {
+  export IMAGE_VDBENCH="registry.example/rgb/vdbench@sha256:$(printf '%064d' 0)"
+  local args=(run vdbench --node n1 --dry-run --out "$OUT" --set VDB_TARGET=existing-pvc)
+  run bench "${args[@]}" --set VDB_PVC=missing
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not found"* ]]
+  run bench "${args[@]}" --set VDB_PVC=db-data
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not labelled as a test volume"* ]]
+  STUB_PVC_LABEL=true run bench "${args[@]}" --set VDB_PVC=scratch
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
 @test "HPL is refused in host mode" {
   run bench run hpl --node n1 --mode host --dry-run --out "$OUT"
   [ "$status" -ne 0 ]

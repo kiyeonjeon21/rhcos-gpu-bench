@@ -320,16 +320,18 @@ def to_html(table: list, runs: list, title: str) -> str:
 # ---------------------------------------------------------------------------
 
 def compare(table: list, baseline_mode: str = "job") -> list:
-    """Group equivalent runs (same benchmark, profile and GPU count) and express each against a baseline.
+    """Group equivalent runs (same benchmark, result class, profile and GPU count) and express each
+    against a baseline. The result class keeps native and emulated FP64 HPL apart even when an
+    override turned emulation on in the plain hpl profile.
 
     The baseline is the Mode C run when the group has one, otherwise the first run. Groups mixing
     GPU models are still shown (comparing generations is a use case) but flagged.
     """
     groups: dict = {}
     for r in table:
-        groups.setdefault((r["benchmark"], r["profile"], r["gpu_count"]), []).append(r)
+        groups.setdefault((r["benchmark"], r.get("result_class"), r["profile"], r["gpu_count"]), []).append(r)
     out = []
-    for (bench, profile, count), rs in groups.items():
+    for rs in groups.values():
         base = next((r for r in rs if r["mode"] == baseline_mode and isinstance(r["value"], (int, float))), None) \
             or next((r for r in rs if isinstance(r["value"], (int, float))), None)
         models = {r["gpu_model"] for r in rs}
@@ -337,8 +339,8 @@ def compare(table: list, baseline_mode: str = "job") -> list:
             rel = None
             if base and isinstance(r["value"], (int, float)) and base["value"]:
                 rel = round(100.0 * (r["value"] - base["value"]) / base["value"], 2)
-            out.append({**{k: r[k] for k in ("benchmark", "profile", "gpu_count", "mode", "nodes", "gpu_model",
-                                             "status", "metric", "value", "unit", "run_id")},
+            out.append({**{k: r.get(k) for k in ("benchmark", "result_class", "profile", "gpu_count", "mode", "nodes",
+                                                 "gpu_model", "status", "metric", "value", "unit", "run_id")},
                         "baseline_run": base["run_id"] if base else None,
                         "delta_pct": rel,
                         "mixed_gpu_models": len(models) > 1})
@@ -346,14 +348,14 @@ def compare(table: list, baseline_mode: str = "job") -> list:
 
 
 def compare_markdown(cmp: list) -> str:
-    out = ["# Comparison", "", "Delta is relative to the Mode C (OpenShift Job) run of the same benchmark, profile and GPU count,",
+    out = ["# Comparison", "", "Delta is relative to the Mode C (OpenShift Job) run of the same benchmark, result class, profile and GPU count,",
            "or to the first run when there is none. Single runs carry run-to-run variance; repeat runs before drawing conclusions.", "",
-           "| Benchmark | Profile | GPUs | Mode | Node(s) | GPU model | Status | Result | Delta |",
-           "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+           "| Benchmark | Result class | Profile | GPUs | Mode | Node(s) | GPU model | Status | Result | Delta |",
+           "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for r in cmp:
         delta = "baseline" if r["run_id"] == r["baseline_run"] else (f"{r['delta_pct']:+.2f}%" if r["delta_pct"] is not None else "-")
         res = f"{_fmt(r['value'])} {r['unit'] or ''}".strip() if r["value"] is not None else "-"
-        out.append(f"| {r['benchmark']} | {r['profile']} | {r['gpu_count']} | {r['mode']} | {r['nodes']} | "
+        out.append(f"| {r['benchmark']} | {r['result_class'] or '-'} | {r['profile']} | {r['gpu_count']} | {r['mode']} | {r['nodes']} | "
                    f"{r['gpu_model']}{' (mixed)' if r['mixed_gpu_models'] else ''} | {r['status']} | {res} | {delta} |")
     return "\n".join(out) + "\n"
 

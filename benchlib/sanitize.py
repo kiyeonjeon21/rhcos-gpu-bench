@@ -24,6 +24,7 @@ import os
 import re
 import secrets
 import shutil
+import sys
 import tarfile
 import time
 
@@ -211,7 +212,23 @@ def _cmd(args) -> int:
     return 0
 
 
+def mask_secrets(line: str) -> str:
+    """Credentials only (no host names or addresses): for live console output such as the installer's."""
+    for rx, repl in SECRET_PATTERNS:
+        line = rx.sub(repl, line)
+    return line
+
+
+def _cmd_mask_stream(_args) -> int:
+    for line in sys.stdin:
+        sys.stdout.write(mask_secrets(line))
+        sys.stdout.flush()
+    return 0
+
+
 def register(sub) -> None:
+    m = sub.add_parser("mask-stream", help="copy stdin to stdout with credentials masked")
+    m.set_defaults(func=_cmd_mask_stream)
     p = sub.add_parser("export", help="sanitized archive of result/inventory directories")
     p.add_argument("paths", nargs="+")
     p.add_argument("--out", required=True)

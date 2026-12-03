@@ -9,6 +9,23 @@ QUOTA_EIP='L-0263D0A3'      # EC2-VPC Elastic IPs
 
 aws_r() { aws --region "$REGION" "$@"; }
 
+# Account ID for building ARNs. Never through sts get-caller-identity: that call only answers
+# "who am I", and the account owner reads the key's last-used service to tell whether a key is
+# still in real use. Order: AWS_ACCOUNT_ID, the profile's sso_account_id (no API call), then the
+# ARN of any IAM role in the account (every account has service-linked roles).
+aws_account_id() {
+  if [[ -z "${_AWS_ACCOUNT_ID:-}" ]]; then
+    local id="${AWS_ACCOUNT_ID:-}"
+    [[ -n "$id" ]] || id="$(aws configure get sso_account_id 2>/dev/null || true)"
+    if [[ ! "$id" =~ ^[0-9]{12}$ ]]; then
+      id="$(aws iam list-roles --max-items 1 --query 'Roles[0].Arn' --output text 2>/dev/null | cut -d: -f5)"
+    fi
+    [[ "$id" =~ ^[0-9]{12}$ ]] || die "cannot determine the AWS account ID; set AWS_ACCOUNT_ID in .env"
+    _AWS_ACCOUNT_ID="$id"
+  fi
+  printf '%s' "$_AWS_ACCOUNT_ID"
+}
+
 # Which vCPU quota an instance type counts against. Empty for families we do not handle.
 quota_code_for_type() {
   local family="${1%%.*}"

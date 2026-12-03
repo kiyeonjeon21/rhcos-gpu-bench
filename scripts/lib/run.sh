@@ -129,6 +129,7 @@ run_mode_job() {
     cli_image="$(oc get istag cli:latest -n openshift -o jsonpath='{.image.dockerImageReference}')"
   fi
   py manifest-run --spec "$spec" --namespace "$BENCH_NAMESPACE" --cli-image "$cli_image" >"$RUN_DIR/manifests.yaml"
+  [[ "$(spec_get storage.target 2>/dev/null || true)" != existing-pvc ]] || _assert_test_volume "$(spec_get storage.pvc)"
   if ((DRY_RUN)); then
     info "[dry-run] manifests written to $RUN_DIR/manifests.yaml"
     return 0
@@ -351,6 +352,18 @@ PY
   fi
   node_sh "podman logs $cname" >"$RUN_DIR/container.log" 2>&1 || true
   node_fetch_dir "$HOST_DIR/results" "$RUN_DIR/raw"
+}
+
+# A PVC the user names is only written to when someone marked it as a test volume, so a typo or a
+# copied profile cannot point a storage benchmark at a volume holding real data.
+_assert_test_volume() {
+  local pvc="$1" label
+  label="$(oc get pvc "$pvc" -n "$BENCH_NAMESPACE" -o jsonpath='{.metadata.labels.rhcos-gpu-bench\.io/test-volume}' 2>/dev/null)" \
+    || die "PVC $pvc not found in namespace $BENCH_NAMESPACE"
+  [[ "$label" == true ]] || die "PVC $pvc is not labelled as a test volume. If it holds nothing you need:
+  oc label pvc $pvc -n $BENCH_NAMESPACE rhcos-gpu-bench.io/test-volume=true"
+  ok "PVC $pvc is labelled as a test volume"
+  run_note "storage target: existing PVC $pvc (labelled test volume)"
 }
 
 _verify_dedicated_mount() {

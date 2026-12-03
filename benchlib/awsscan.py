@@ -208,6 +208,9 @@ def verify_clean(region: str, infra_id: str, cluster_name: str, base_domain: str
             r.add("lambda", fn["FunctionName"], "watchdog")
     for sch in aws(region, "scheduler", "list-schedules", "--name-prefix", prefix).get("Schedules", []):
         r.add("schedule", sch["Name"], "watchdog")
+    for lg in aws(region, "logs", "describe-log-groups", "--log-group-name-prefix",
+                  f"/aws/lambda/{prefix}").get("logGroups", []):
+        r.add("log-group", lg["logGroupName"], f"{lg.get('storedBytes', 0)} bytes, watchdog")
 
     for zone in aws(None, "route53", "list-hosted-zones").get("HostedZones", []):
         zname = zone["Name"]

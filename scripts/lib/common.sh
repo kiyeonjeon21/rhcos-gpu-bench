@@ -49,9 +49,10 @@ require_cmds() {
   Run './bench preflight' to see what is needed and where to get it."
 }
 
-# Bash 4+ is needed for associative arrays and mapfile. RHEL 9 ships 5.1; macOS ships 3.2.
+# Bash 4.4+ is needed for mapfile, case conversion and empty arrays under `set -u`.
+# RHEL 9 ships 5.1; macOS ships 3.2.
 require_bash4() {
-  ((BASH_VERSINFO[0] >= 4)) || die "bash >= 4 is required (this is $BASH_VERSION).
+  ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4))) || die "bash >= 4.4 is required (this is $BASH_VERSION).
   On macOS: brew install bash, then run ./bench again (it uses '/usr/bin/env bash')."
 }
 

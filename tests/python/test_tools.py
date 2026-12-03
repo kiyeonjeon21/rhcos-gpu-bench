@@ -117,6 +117,13 @@ class Ledger(unittest.TestCase):
 
 
 class Sanitize(unittest.TestCase):
+    def test_installer_password_is_masked(self):
+        line = 'INFO Login to the console with user: "kubeadmin", and password: "AbCdE-fGhIj-KlMnO-pQrSt"\n'
+        out = sanitize.mask_secrets(line)
+        self.assertNotIn("AbCdE", out)
+        self.assertIn('user: "kubeadmin"', out)
+        self.assertEqual(sanitize.mask_secrets("INFO Install complete!\n"), "INFO Install complete!\n")
+
     def test_export_round_trip(self):
         with tempfile.TemporaryDirectory() as d:
             run = os.path.join(d, "20261204T000000Z-gpu-burn-job-ip-10-0-1-23")
@@ -165,11 +172,12 @@ class Offline(unittest.TestCase):
 
 
 class Report(unittest.TestCase):
-    def _run(self, d, rid, mode, value, status="passed"):
+    def _run(self, d, rid, mode, value, status="passed", benchmark="gpu-burn", profile="gpu-burn", result_class=None):
         rd = os.path.join(d, rid)
         os.makedirs(os.path.join(rd, "raw"))
         with open(os.path.join(rd, "run.json"), "w") as fh:
-            json.dump({"run_id": rid, "benchmark": "gpu-burn", "profile": "gpu-burn", "mode": mode, "status": status,
+            json.dump({"run_id": rid, "benchmark": benchmark, "profile": profile, "mode": mode, "status": status,
+                       "result_class": result_class,
                        "nodes": ["n1"], "gpu_count": 1, "gpus": [{"name": "NVIDIA L4"}],
                        "headline": {"name": "Gflop/s", "value": value, "unit": "Gflop/s"}, "cluster": {}}, fh)
         with open(os.path.join(rd, "metrics.json"), "w") as fh:
@@ -192,9 +200,17 @@ class Report(unittest.TestCase):
             self.assertIn("failed", report.to_markdown(table, "t"))
             self.assertEqual(report.to_csv(table).count("\n"), 4)
 
+    def test_native_and_emulated_hpl_never_share_a_baseline(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._run(d, "native", "job", 100.0, benchmark="hpl", profile="hpl", result_class="hpl-fp64-native")
+            self._run(d, "emulated", "job", 300.0, benchmark="hpl", profile="hpl",
+                      result_class="hpl-fp64-emulated-ozaki2")
+            table = report.rows([report.load_run(x) for x in report.find_runs([d])])
+            cmp = {c["run_id"]: c for c in report.compare(table)}
+            self.assertEqual(cmp["native"]["baseline_run"], "native")
+            self.assertEqual(cmp["emulated"]["baseline_run"], "emulated")
+            self.assertIn("hpl-fp64-emulated-ozaki2", report.compare_markdown(report.compare(table)))
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class Dispatcher(unittest.TestCase):
@@ -205,3 +221,6 @@ class Dispatcher(unittest.TestCase):
         have = {m.name for m in pkgutil.iter_modules(benchlib.__path__)
                 if hasattr(__import__(f"benchlib.{m.name}", fromlist=["register"]), "register")}
         self.assertEqual(have, set(COMMAND_MODULES))
+
+if __name__ == "__main__":
+    unittest.main()

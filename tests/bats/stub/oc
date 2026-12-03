@@ -3,6 +3,7 @@
 #   STUB_ONBOARDED=1|0     namespace carries the onboarding label and this cluster's id
 #   STUB_GPU_PODS=json     items returned for pods on the node (default: none)
 #   STUB_SMI_APPS=text     nvidia-smi --query-compute-apps output (default: empty)
+#   STUB_PVC_LABEL=value   test-volume label of any PVC except one named "missing"
 #   STUB_LOG=path          every invocation is appended here
 [[ -z "${STUB_LOG:-}" ]] || printf '%s\n' "$*" >>"$STUB_LOG"
 args="$*"
@@ -23,6 +24,8 @@ case "$args" in
 	echo "0, NVIDIA L4, 23034, 8.9, GPU-11111111-2222-3333-4444-555555555555"
 	;;
 *"nvidia-smi --query-compute-apps"*) printf '%s' "${STUB_SMI_APPS:-}" ;;
+"get pvc missing "*) exit 1 ;;
+"get pvc "*) echo "${STUB_PVC_LABEL:-}" ;;
 "get pods -A --field-selector spec.nodeName=n1 -o json") echo "{\"items\": ${STUB_GPU_PODS:-[]}}" ;;
 "apply "* | "create "* | "delete "* | "adm "* | "annotate "* | "patch "* | "scale "*)
 	echo "stub oc: refusing to write in tests: $args" >&2

@@ -77,6 +77,13 @@ class Hpl(unittest.TestCase):
         self.assertEqual(s["env"]["HPL_EMULATE_DOUBLE_PRECISION"], "2")
         self.assertEqual((s["hpl"]["P"], s["hpl"]["Q"], s["hpl"]["NB"]), (4, 2, 4096))
 
+    def test_explicit_n(self):
+        s = spec("hpl", {"HPL_N": "20480"})
+        self.assertEqual(s["hpl"]["N"], 20480)
+        self.assertIn("20480", s["files"]["HPL.dat"])
+        with self.assertRaises(UserError):
+            spec("hpl", {"HPL_N": "1000000"})  # 8 TB matrix on one L4
+
     def test_mxp_requests_host_memory(self):
         s = spec("hpl-mxp", {"HPL_MEM_FRACTION": "0.1"})
         self.assertIn("--nporder row", s["command"])

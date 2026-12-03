@@ -1,7 +1,7 @@
 # Test fixtures
 
 Files under `outputs/` with a `synthetic-` prefix are hand-made.
-They follow the exact output format of the pinned upstream sources (gpu-burn commit 0d19c94, nccl-tests commit 826b3e6, netlib-style HPL output).
+They follow the exact output format of the pinned upstream sources (gpu-burn commit 0d19c94, nccl-tests commit 826b3e6, and the HPL / HPL-MxP output of NVIDIA hpc-benchmarks 26.02.01 as read from its binaries and sample outputs).
 They test parser logic only and say nothing about real performance.
 
 Files with a `captured-` prefix come from real runs recorded by `./bench run` and are sanitized with `./bench export`.
