@@ -56,7 +56,7 @@ Columns:
 | `export` | yes | yes | yes, on synthetic fixtures only | |
 | `bundle create`, `verify`, `push` | yes | yes | not run | |
 | Image build: gpu-burn | yes | yes | yes, linux/amd64 | |
-| Image build: nccl | yes | yes | in progress | |
+| Image build: nccl | yes | yes | yes, linux/amd64 | Open MPI starts as UID 1001; GPU paths not yet run |
 | Image build: vdbench | yes | yes | not run | needs the archive |
 | NGC hpc-benchmarks image | n/a | n/a | inspected | pinned digest pulled and inspected; HPL not executed |
 

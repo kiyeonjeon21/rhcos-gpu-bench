@@ -156,8 +156,9 @@ _bundle_licenses() {
 | --- | --- | --- |
 | rhcos-gpu-bench | rhcos-gpu-bench/ | MIT (rhcos-gpu-bench.LICENSE) |
 | gpu-burn | images/gpu-burn.oci.tar | BSD-2-Clause (gpu-burn/) |
-| CUDA runtime libraries (cuBLAS, cudart) | images/gpu-burn.oci.tar, images/nccl.oci.tar | NVIDIA CUDA EULA (redistributable runtime components) |
-| NCCL, nccl-tests | images/nccl.oci.tar | BSD-3-Clause (nccl/) |
+| CUDA runtime libraries (cuBLAS, cudart) | images/gpu-burn.oci.tar, images/nccl.oci.tar | NVIDIA CUDA EULA, redistributable runtime components (*/CUDA-EULA.txt) |
+| NCCL 2.32 | images/nccl.oci.tar | Apache-2.0, some parts BSD-3-Clause (nccl/nccl.LICENSE) |
+| nccl-tests | images/nccl.oci.tar | BSD-3-Clause (nccl/nccl-tests.LICENSE) |
 | Open MPI | images/nccl.oci.tar | BSD-3-Clause-style Open MPI license (nccl/) |
 | UBI 9 base layers | all built images | Red Hat UBI EULA (freely redistributable) |
 | NVIDIA HPC Benchmarks | images/hpc-benchmarks.oci.tar | NVIDIA license shown on the NGC catalog page; unmodified NGC image |

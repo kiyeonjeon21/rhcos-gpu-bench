@@ -20,7 +20,7 @@ ARG NCCL_TESTS_SHA256=98a5e51a3b02f570afc5ac9e391befa641766d96dde55182faef63a7ac
 ARG CUDA_ARCHS="75 80 86 89 90 100 103 120"
 ARG P=/opt/rhcos-gpu-bench/payload
 
-RUN dnf -y install gcc-c++ make bzip2 perl rdma-core-devel libibverbs \
+RUN dnf -y install gcc-c++ make bzip2 perl zlib-devel rdma-core-devel libibverbs \
       "libnccl-${NCCL_VERSION}" "libnccl-devel-${NCCL_VERSION}" \
  && dnf clean all
 
@@ -50,7 +50,8 @@ RUN set -e; mkdir -p ${P}/lib ${P}/licenses \
  && cp -L /usr/local/cuda/lib64/libcudart.so.12 ${P}/lib/ \
  && cp LICENSE.txt ${P}/licenses/nccl-tests.LICENSE \
  && cp /build/ompi/LICENSE ${P}/licenses/openmpi.LICENSE \
- && cp /usr/share/doc/libnccl*/LICENSE.txt ${P}/licenses/nccl.LICENSE 2>/dev/null || true \
+ && cp /usr/share/doc/libnccl/LICENSE.txt ${P}/licenses/nccl.LICENSE \
+ && cp /usr/share/licenses/cuda-cudart-"$(echo "${CUDA_VERSION}" | cut -d. -f1,2 | tr . -)"/LICENSE ${P}/licenses/CUDA-EULA.txt \
  && printf '{"benchmark":"nccl-tests","upstream":"https://github.com/NVIDIA/nccl-tests","commit":"%s","nccl":"%s","openmpi":"%s","cuda":"%s","archs":"%s"}\n' \
       "${NCCL_TESTS_COMMIT}" "${NCCL_VERSION}" "${OPENMPI_VERSION}" "${CUDA_VERSION}" "${CUDA_ARCHS}" > ${P}/VERSION.json
 
@@ -68,7 +69,7 @@ ENV NVIDIA_VISIBLE_DEVICES=all \
     HOME=/tmp
 LABEL org.opencontainers.image.title="rhcos-gpu-bench nccl-tests" \
       org.opencontainers.image.source="https://github.com/NVIDIA/nccl-tests" \
-      org.opencontainers.image.licenses="BSD-3-Clause"
+      org.opencontainers.image.licenses="BSD-3-Clause AND Apache-2.0"
 USER 1001
 ENTRYPOINT []
 CMD ["all_reduce_perf", "-h"]

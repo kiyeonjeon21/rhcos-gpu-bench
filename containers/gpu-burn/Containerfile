@@ -29,7 +29,7 @@ RUN set -e; P=/opt/rhcos-gpu-bench/payload; mkdir -p $P/bin $P/lib $P/licenses \
  && cp gpu_burn compare.fatbin $P/bin/ \
  && for l in libcublas.so.12 libcublasLt.so.12 libcudart.so.12; do cp -L /usr/local/cuda/lib64/$l $P/lib/; done \
  && cp LICENSE $P/licenses/gpu-burn.LICENSE \
- && cp /usr/local/cuda/EULA.txt $P/licenses/CUDA-EULA.txt 2>/dev/null || true \
+ && cp /usr/share/licenses/cuda-cudart-"$(echo "${CUDA_VERSION}" | cut -d. -f1,2 | tr . -)"/LICENSE $P/licenses/CUDA-EULA.txt \
  && printf '{"benchmark":"gpu-burn","upstream":"https://github.com/wilicc/gpu-burn","commit":"%s","cuda":"%s","archs":"%s"}\n' \
       "${GPU_BURN_COMMIT}" "${CUDA_VERSION}" "${CUDA_ARCHS}" > $P/VERSION.json
 
