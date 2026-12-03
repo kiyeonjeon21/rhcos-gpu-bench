@@ -15,6 +15,9 @@ from .errors import UserError
 COMMAND_MODULES = [
     "jsonutil",
     "template",
+    "pricing",
+    "awsscan",
+    "machineset",
 ]
 
 
