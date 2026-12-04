@@ -391,11 +391,12 @@ _aws_destroy() {
   set -e
   ((rc == 0)) || die "destroy failed (exit $rc). Keep metadata.json and run ./bench aws destroy again."
   ledger_add destroyed 0 "openshift-install destroy cluster"
-  _watchdog_disarm
+  # Keep going on failure: verify-clean below lists whatever the watchdog left behind.
+  _watchdog_disarm || warn "hard TTL watchdog not fully removed; see the leftover check"
   head1 "Leftover check"
   py aws-verify-clean --region "$REGION" --infra-id "$infra" --cluster-name "$CLUSTER_NAME" --base-domain "$BASE_DOMAIN" || rc=$?
-  head1 "Region sweep (compare with $CLUSTER_DIR/sweep-before.txt)"
-  py aws-sweep --region "$REGION" || true
+  head1 "Region sweep"
+  py aws-sweep --region "$REGION" --baseline "$CLUSTER_DIR/sweep-before.txt" || true
   py ledger-summary --file "$CLUSTER_DIR/cost-ledger.jsonl"
   # Keep the cluster directory (ledger, plan, logs) but move it aside so a new plan can start.
   mv "$CLUSTER_DIR" "$BENCH_ROOT/clusters/_destroyed-$CLUSTER_NAME-$(timestamp)"
@@ -447,6 +448,7 @@ _ensure_role() {
   arn="arn:aws:iam::$account:policy${WD_PATH}$role"
   if aws iam get-policy --policy-arn "$arn" >/dev/null 2>&1; then
     # A policy keeps at most 5 versions: drop the non-default ones, then make the new one default.
+    # shellcheck disable=SC2016 # backticks are a JMESPath literal, not a shell expansion
     for v in $(aws iam list-policy-versions --policy-arn "$arn" --query 'Versions[?!IsDefaultVersion].VersionId' --output text); do
       aws iam delete-policy-version --policy-arn "$arn" --version-id "$v" || return 1
     done
@@ -538,13 +540,28 @@ _watchdog_disarm() {
   aws_r scheduler delete-schedule --name "$WD_SCHEDULE" >/dev/null 2>&1 && ok "deleted schedule $WD_SCHEDULE" || true
   aws_r lambda delete-function --function-name "$WD_FUNCTION" >/dev/null 2>&1 && ok "deleted function $WD_FUNCTION" || true
   aws_r logs delete-log-group --log-group-name "/aws/lambda/$WD_FUNCTION" >/dev/null 2>&1 || true
-  local role arn
+  local role arn v rc=0
   for role in "$WD_LAMBDA_ROLE" "$WD_SCHED_ROLE"; do
     arn="arn:aws:iam::$account:policy${WD_PATH}$role"
     aws iam detach-role-policy --role-name "$role" --policy-arn "$arn" >/dev/null 2>&1 || true
-    aws iam delete-policy --policy-arn "$arn" >/dev/null 2>&1 || true
-    aws iam delete-role --role-name "$role" >/dev/null 2>&1 && ok "deleted role $role" || true
+    aws iam delete-role --role-name "$role" >/dev/null 2>&1 && ok "deleted role $role"
+    aws iam get-policy --policy-arn "$arn" >/dev/null 2>&1 || continue
+    # IAM refuses to delete a policy that still has non-default versions (arming again after a
+    # change adds versions), so remove those first.
+    # shellcheck disable=SC2016 # backticks are a JMESPath literal, not a shell expansion
+    for v in $(aws iam list-policy-versions --policy-arn "$arn" \
+      --query 'Versions[?IsDefaultVersion==`false`].VersionId' --output text 2>/dev/null); do
+      [[ "$v" == v* ]] || continue
+      aws iam delete-policy-version --policy-arn "$arn" --version-id "$v" >/dev/null || rc=1
+    done
+    if aws iam delete-policy --policy-arn "$arn" >/dev/null; then
+      ok "deleted policy $role"
+    else
+      bad "could not delete policy $arn"
+      rc=1
+    fi
   done
+  return "$rc"
 }
 
 _aws_watchdog() {

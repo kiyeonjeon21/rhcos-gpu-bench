@@ -52,6 +52,7 @@ Open: the exact default/recommended driver per 26.7.x patch release (the publish
 - The AWS lab uses 4.20 instead of 4.18: 4.18's maintenance phase ended on 2026-08-25 and its EUS Term 1 ends on 2027-02-25, while 4.20 is a newer even-numbered (EUS) release on the same RHEL 9 based RHCOS, certified for GPU Operator 26.7.x.
 - `stable-4.20` on mirror.openshift.com pointed to 4.20.46 (created 2026-11-05) on 2026-12-04 [verified here].
 - 4.20 maintenance support runs to 2027-04-21 [secondary: endoflife.date]; its EUS end date was not checked.
+- With driver 595.91.07 (CUDA 13.2), `nvidia-smi` inside the DCGM 4.7.0 image reported CUDA 13.3 while the other images reported 13.2 [verified here]; the report's CUDA column is therefore what each container saw, not a property of the node. Cause not investigated (a CUDA forward-compatibility library in that image would explain it) [inferred].
 - RHCOS for 4.20.46 is `9.6.20261104-0`, based on RHEL 9.6 with kernel 5.14.0-570.154.1.el9_6, CRI-O 1.33.13 [verified here: `./bench inventory`].
   Its `/etc/os-release` has no `RHEL_VERSION`; the toolkit reads `REDHAT_SUPPORT_PRODUCT_VERSION` instead.
 - Nothing in the toolkit depends on 4.18 specifically; on-prem 4.18 clusters are supported targets.

@@ -1,70 +1,115 @@
 # Validation matrix
 
 What has actually been executed, and where.
-A cell says **yes** only when a run happened and its result directory exists; it links to that evidence once there is some.
+A cell says **yes** only when a run happened and its result directory exists; run IDs identify the evidence (result directories are not committed; sanitized copies of some outputs are in `tests/fixtures/outputs/captured-*`).
 **not run** means no attempt was made yet; it says nothing about whether it would work.
 
-Last updated: 2026-12-04, before any cluster run.
+Last updated: 2026-12-04, after the first AWS lab session.
+
+## Lab session 2026-12-03
+
+- OpenShift 4.20.46 (RHCOS 9.6, kernel 5.14.0-570.154.1.el9_6), AWS us-east-1, minimal profile (3x m6i.xlarge, 2x m6i.large).
+- GPU node: 1x g6.xlarge, one NVIDIA L4 (23034 MiB, PCIe Gen4 x8 as attached by the platform), 4 vCPU, 15 GiB memory.
+- NFD 4.20, GPU Operator 26.7.3 (channel `v26.7`), driver 595.91.07 (open kernel modules), CUDA 13.2, DCGM 4.7.0.
+- Images: gpu-burn and nccl built here and pushed by digest to the cluster's internal registry; NGC `hpc-benchmarks:26.02.01` by digest.
+- Only Mode C ran.
+  The session ended when the GPU node's 4-hour deadline scaled it to zero; the user then chose to destroy the cluster instead of adding a new GPU node.
+- Toolkit fixes found by this session are committed and unit tested, but those marked "fix not run" below were not executed on a GPU afterwards.
+
+## Benchmarks by mode
 
 Columns:
 
 - **Implemented**: code, profile and parser exist.
 - **Static**: unit tests, rendered-manifest schema validation (kubeconform), shellcheck and CLI tests pass (`scripts/dev/check.sh`).
-- **GPU-less OCP**: exercised against a real OpenShift cluster without GPUs (onboarding, manifests accepted by the API server, refusals).
-- **GPU hardware**: ran to completion on a real GPU under OpenShift.
+- **L4 (AWS g6)**: what ran on the lab's 1x L4 under OpenShift, with its outcome.
 - **A100**, **B300**: ran on that hardware.
 - **Unsupported**: not offered, with the reason.
 - **Blocked**: cannot be tested here, with what is missing.
 
-## Benchmarks by mode
+| Benchmark / mode | Implemented | Static | L4 (AWS g6) | A100 | B300 | Unsupported | Blocked |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| gpu-burn, Mode C | yes | yes | **passed**: smoke 30 s (11,472 Gflop/s FP32) and sustained 600 s (9,987 Gflop/s, max 83 °C, avg 70 W, software power cap in 608 of 630 samples, 0 Xid) | not run | not run | | A100/B300: no hardware |
+| gpu-burn FP64 / tensor, Mode C | yes | yes | not run (stopped to save GPU time) | not run | not run | | A100/B300: no hardware |
+| gpu-burn, Mode B | yes | yes | not run | not run | not run | | A100/B300: no hardware |
+| gpu-burn, Mode A | yes | yes | not run | not run | not run | | A100/B300: no hardware |
+| nccl single node, Mode C | yes | yes | **passed**: smoke on 1 GPU (algorithm bandwidth 206.81 GB/s; bus bandwidth is 0 by definition with one rank). Full profile not run | not run | not run | | multi-GPU bandwidth needs a multi-GPU node |
+| nccl single node, Mode B | yes | yes | not run | not run | not run | | A100/B300: no hardware |
+| nccl single node, Mode A | yes | yes | not run | not run | not run | | A100/B300: no hardware |
+| nccl multi-node TCP, Mode C | yes | yes | not run | not run | not run | | needs two GPU nodes |
+| nccl multi-node RDMA, Mode C | yes | yes | not run | not run | not run | | needs InfiniBand/RoCE and the NVIDIA Network Operator |
+| nccl multi-node EFA, Mode C | yes (manifests) | yes | not run | n/a | n/a | no supported EFA stack on RHCOS | not executed by decision |
+| hpl native FP64, Mode C | yes | yes | **passed**: smoke N=16384 (393.3 Gflop/s, residual check passed) after fixing the input path. Full: **failed** at N=48128 (`cudaMalloc` out of memory); fix (device memory reserve, N=39936 on L4) not run | not run | not run | | A100/B300: no hardware |
+| hpl native FP64, Mode B | yes | yes | not run | not run | not run | | A100/B300: no hardware |
+| hpl, Mode A | no | n/a | n/a | n/a | n/a | NVIDIA ships HPL only inside the NGC image | |
+| hpl FP64 emulated, Mode C | yes | yes | n/a | n/a | not run | emulation is documented for Blackwell only | B300: no hardware |
+| hpl-mxp, Mode C | yes | yes | **passed**: smoke N=16384 (4,299.8 Gflop/s, residual check passed after 3 refinement iterations). Full: **not scheduled** (requested 24Gi host memory, node had 9.6 GiB free); fix (size N by free node memory, N=28672) not run | not run | not run | | A100/B300: no hardware |
+| hpl-mxp, Mode B | yes | yes | not run | not run | not run | | A100/B300: no hardware |
+| dcgm r1, Mode C | yes | yes | **passed** (software 1/1) | not run | not run | | A100/B300: no hardware |
+| dcgm r2/r3, Mode C | yes | yes | **failed on one test**: r2 2/3 and r3 6/7 (memory, diagnostic, targeted stress and power passed; nvbandwidth skipped); `pcie` failed because the L4 links at x8 and DCGM expects x16 (13.2 GB/s each way). `DCGM_PARAMS=pcie.min_pci_width=8` not run | not run | not run | | A100/B300: no hardware |
+| dcgm r4, Mode C | yes | yes | not run | not run | not run | | A100/B300: no hardware |
+| dcgm, Mode B | yes | yes | not run | not run | not run | | |
+| dcgm, Mode A | no | n/a | n/a | n/a | n/a | would require installing DCGM on RHCOS | |
+| vdbench PVC, Mode C | yes | yes | not run | n/a | n/a | | needs a Vdbench archive from Oracle |
+| vdbench host-dir, Modes A/B | yes | yes | not run | n/a | n/a | | needs a Vdbench archive and a dedicated disk |
 
-| Benchmark / mode | Implemented | Static | GPU-less OCP | GPU hardware | A100 | B300 | Unsupported | Blocked |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| gpu-burn, Mode C | yes | yes | not run | not run | not run | not run | | A100/B300: no hardware |
-| gpu-burn, Mode B | yes | yes | n/a | not run | not run | not run | | A100/B300: no hardware |
-| gpu-burn, Mode A | yes | yes | n/a | not run | not run | not run | | A100/B300: no hardware |
-| nccl single node, Mode C | yes | yes | not run | not run | not run | not run | | A100/B300: no hardware |
-| nccl single node, Mode B | yes | yes | n/a | not run | not run | not run | | A100/B300: no hardware |
-| nccl single node, Mode A | yes | yes | n/a | not run | not run | not run | | A100/B300: no hardware |
-| nccl multi-node TCP, Mode C | yes | yes | not run | not run | not run | not run | | needs two GPU nodes |
-| nccl multi-node RDMA, Mode C | yes | yes | not run | not run | not run | not run | | needs InfiniBand/RoCE and the NVIDIA Network Operator |
-| nccl multi-node EFA, Mode C | yes (manifests) | yes | not run | not run | n/a | n/a | no supported EFA stack on RHCOS | not executed by decision |
-| hpl native FP64, Mode C | yes | yes | not run | not run | not run | not run | | A100/B300: no hardware |
-| hpl native FP64, Mode B | yes | yes | n/a | not run | not run | not run | | A100/B300: no hardware |
-| hpl, Mode A | no | n/a | n/a | n/a | n/a | n/a | NVIDIA ships HPL only inside the NGC image | |
-| hpl FP64 emulated, Mode C | yes | yes | n/a | n/a | n/a | not run | emulation is documented for Blackwell only | B300: no hardware |
-| hpl-mxp, Mode C | yes | yes | not run | not run | not run | not run | | A100/B300: no hardware |
-| hpl-mxp, Mode B | yes | yes | n/a | not run | not run | not run | | A100/B300: no hardware |
-| dcgm r1/r2, Mode C | yes | yes | not run | not run | not run | not run | | A100/B300: no hardware |
-| dcgm r3/r4, Mode C | yes | yes | not run | not run | not run | not run | | A100/B300: no hardware |
-| dcgm, Mode B | yes | yes | n/a | not run | not run | not run | | |
-| dcgm, Mode A | no | n/a | n/a | n/a | n/a | n/a | would require installing DCGM on RHCOS | |
-| vdbench PVC, Mode C | yes | yes | not run | n/a | n/a | n/a | | needs a Vdbench archive from Oracle |
-| vdbench host-dir, Modes A/B | yes | yes | n/a | not run | n/a | n/a | | needs a Vdbench archive and a dedicated disk |
+Every Mode C pod above was admitted under `restricted-v2` with no extra service account privileges.
+
+Run IDs (all on node `ip-10-0-20-170`, Mode C):
+
+| Run ID | Profile | Status |
+| --- | --- | --- |
+| 20261203T175219Z-gpu-burn-job | gpu-burn-smoke | passed |
+| 20261203T175414Z-nccl-job | nccl-smoke | passed |
+| 20261203T175513Z-dcgm-job | dcgm-r1 | passed |
+| 20261203T175951Z-gpu-burn-job | gpu-burn | passed |
+| 20261203T184041Z-hpl-job | hpl-smoke | failed (input path bug, fixed) |
+| 20261203T191233Z-hpl-mxp-job | hpl-mxp-smoke | passed |
+| 20261203T191332Z-dcgm-job | dcgm-r2 | failed (pcie x8) |
+| 20261203T191639Z-hpl-job | hpl | failed (input path bug, fixed) |
+| 20261203T191928Z-hpl-mxp-job | hpl-mxp | error (unschedulable: host memory) |
+| 20261203T193737Z-dcgm-job | dcgm-r3 | failed (pcie x8) |
+| 20261203T201702Z-hpl-job | hpl-smoke | passed |
+| 20261203T202059Z-hpl-job | hpl | failed (GPU out of memory) |
 
 ## Toolkit functions
 
 | Function | Implemented | Static | Executed | Notes |
 | --- | --- | --- | --- | --- |
-| `preflight` (local) | yes | yes | yes, on macOS without cluster or `.env` | |
+| `preflight` (local) | yes | yes | yes, on macOS | |
 | `aws plan` pricing | yes | yes | yes, Price List API, us-east-1 | figures in [safety-cost.md](safety-cost.md) |
-| `aws create`, `add-gpu`, `destroy`, hard TTL | yes | yes | not run | awaiting spending approval |
-| `aws verify-clean`, `sweep` | yes | yes (fake AWS responder) | not run | |
-| `operators install` | yes | yes | not run | |
-| `inventory` | yes | yes | not run | |
-| `report`, `compare` | yes | yes | yes, on synthetic fixtures only | |
-| `export` | yes | yes | yes, on synthetic fixtures only | |
+| `aws create` | yes | yes | yes, 4.20.46 minimal | |
+| AWS hard TTL (EventBridge Scheduler + Lambda) | yes | yes | armed; termination permission verified with an EC2 dry run | did not fire (the cluster was destroyed first) |
+| `aws add-gpu` and the GPU deadline | yes | yes | yes | the in-cluster deadline scaled the GPU MachineSet to 0 on time while the driving laptop was asleep |
+| `aws destroy`, `verify-clean`, `sweep` | yes | yes | yes | see "Teardown" below |
+| `setup` (onboarding) | yes | yes | yes, no features | `host-modes`, `privileged-diag`, `rdma` not run |
+| `operators install` | yes | yes | yes, NFD and GPU Operator 26.7.3 | |
+| `inventory` | yes | yes | yes | three parsing bugs found and fixed |
+| `smoke` | yes | yes | yes | first real use found a missing function; fixed |
+| GPU-idle gate | yes | yes | yes | refused a run while the previous benchmark pod was still terminating |
+| Interrupt cleanup | yes | yes | yes | Ctrl-C during a run deleted its Job and ConfigMap |
+| `report` | yes | yes | yes, 12 real runs | |
+| `compare` | yes | yes | on synthetic fixtures only | needs runs of the same profile in two modes |
+| `export` | yes | yes | yes, 3 real runs | found and fixed one leak (the short host name in run IDs) and one false redaction |
 | `bundle create`, `verify`, `push` | yes | yes | not run | |
-| Image build: gpu-burn | yes | yes | yes, linux/amd64 | |
-| Image build: nccl | yes | yes | yes, linux/amd64 | Open MPI starts as UID 1001; GPU paths not yet run |
+| `images build`, `push` (internal registry) | yes | yes | yes, gpu-burn and nccl | push with a certificate kubeconfig needed a fix |
 | Image build: vdbench | yes | yes | not run | needs the archive |
-| NGC hpc-benchmarks image | n/a | n/a | inspected | pinned digest pulled and inspected; HPL not executed |
+
+## Teardown
+
+`./bench aws destroy` of the lab cluster on 2026-12-04, about 8 hours after create; estimated spend $13.55 at list prices (cost ledger).
+
+- `openshift-install destroy cluster` succeeded; the schedule, Lambda function and both IAM roles of the hard TTL were deleted.
+- `verify-clean` then found two leftover IAM policies of the watchdog: IAM refuses to delete a policy with non-default versions, and re-arming had added versions.
+  Disarm now deletes those versions first and reports failures; run on the real leftovers, it deleted both, and `verify-clean` reported nothing left.
+- The region sweep matched the baseline taken before create (resources that predate the lab only).
+  Destroy now does that comparison itself (`aws-sweep --baseline`) instead of asking for it.
 
 ## Hardware coverage
 
 | GPU | Status |
 | --- | --- |
-| L4 (AWS g6) | planned: 1x L4, then 4x L4 |
+| L4 (AWS g6) | 1x L4, Mode C only, see above; 4x L4 not run |
 | A100 | not tested; no hardware available |
 | H100, H200, L40S, A10G, T4, RTX PRO 6000 | not tested; profiles from documentation only |
 | B200, B300 | not tested; no hardware available. B300 support is claimed for nothing until it is run on B300. |

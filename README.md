@@ -9,7 +9,8 @@ Run standard GPU infrastructure benchmarks on Red Hat Enterprise Linux CoreOS (R
 - **Air-gapped delivery:** an offline bundle with digest-pinned images, operator mirror config, licenses and checksums, and a sanitized export for results.
 - **Disposable AWS lab** with priced, token-approved create steps, runtime limits that work without your laptop, and verified teardown.
 
-Status: implemented and statically validated; real-hardware results are recorded in [docs/validation-matrix.md](docs/validation-matrix.md) as they happen.
+Status: implemented and statically validated; partly run on one NVIDIA L4 under OpenShift 4.20 (Mode C only).
+Real-hardware results are recorded in [docs/validation-matrix.md](docs/validation-matrix.md) as they happen.
 Nothing in this README claims a result that is not in that matrix.
 
 ## Requirements

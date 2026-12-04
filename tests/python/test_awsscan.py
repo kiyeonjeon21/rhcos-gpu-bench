@@ -78,5 +78,31 @@ class VerifyClean(unittest.TestCase):
             self.assertNotIn(other, ids)
 
 
+class Baseline(unittest.TestCase):
+    # Shape of Report.print output, as saved by `aws create` and shown by `aws sweep`.
+    BEFORE = """== region us-east-1
+  ec2-instance   i-0ff6afa2a3568cc7f                        c6i.xlarge stopped winvm
+  elastic-ip     18.205.202.95                   $0.0050/h  associated
+  ebs-snapshots  3 snapshots                                700 GB (billed per GB-month stored)
+  approx. $0.0319/h ($0.77/day) on what is priced above
+== global (Route 53 private zones, S3)
+  OK    nothing found
+"""
+
+    def test_added_snapshot_is_new(self):
+        now = [{"kind": "ebs-snapshots", "id": "4 snapshots", "detail": ""}]
+        self.assertEqual(len(awsscan.new_since(self.BEFORE, now)), 1)
+
+    def test_parse(self):
+        self.assertEqual(awsscan.parse_sweep_text(self.BEFORE),
+                         {("ec2-instance", "i-0ff6afa2a3568cc7f"), ("elastic-ip", "18.205.202.95"), ("ebs-snapshots", "3")})
+
+    def test_only_new_resources_are_reported(self):
+        now = [{"kind": "ec2-instance", "id": "i-0ff6afa2a3568cc7f", "detail": ""},
+               {"kind": "ebs-snapshots", "id": "3 snapshots", "detail": "700 GB"},
+               {"kind": "nat-gateway", "id": "nat-0abc", "detail": "available"}]
+        self.assertEqual([f["id"] for f in awsscan.new_since(self.BEFORE, now)], ["nat-0abc"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,7 @@ Both only describe/list. Neither deletes anything.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 
 from . import pricing
@@ -225,21 +226,57 @@ def verify_clean(region: str, infra_id: str, cluster_name: str, base_domain: str
     return r
 
 
+# A finding line of Report.print: "  <kind>  <id>  <cost>  <detail>". Headers ("== ..."), "OK ..." and
+# "approx. ..." lines do not match.
+_FINDING = re.compile(r"^  ([a-z0-9-]+)\s{2,}(\S+)", re.M)
+
+
+def parse_sweep_text(text: str) -> set:
+    """(kind, id) pairs from a saved sweep (the baseline taken before a cluster is created)."""
+    return set(_FINDING.findall(text))
+
+
+def new_since(baseline_text: str, findings: list) -> list:
+    """Findings that were not in the baseline: what the lab may have left behind."""
+    before = parse_sweep_text(baseline_text)
+    # Compare on the first token of the id, as printed: aggregate rows such as "3 snapshots" keep
+    # their count, so a snapshot the lab added still shows up as new.
+    return [f for f in findings if (f["kind"], (str(f["id"]).split() or [""])[0]) not in before]
+
+
 def _cmd_sweep(args) -> int:
     regions = args.region
     if args.all:
         regions = [x["RegionName"] for x in aws(args.region[0], "ec2", "describe-regions").get("Regions", [])]
     total = 0.0
     found = 0
+    every = []
     for region in regions:
         rep = sweep_region(region)
         rep.print(f"region {region}")
         total += rep.hourly
         found += len(rep.findings)
+        every += rep.findings
     g = sweep_global()
     g.print("global (Route 53 private zones, S3)")
     found += len(g.findings)
+    every += g.findings
     print()
+    if args.baseline:
+        try:
+            with open(args.baseline, encoding="utf-8") as fh:
+                base = fh.read()
+        except OSError:
+            print(f"  WARN  no baseline at {args.baseline}; compare the list above by hand")
+        else:
+            new = new_since(base, every)
+            if new:
+                print(f"  WARN  {len(new)} resource(s) not in the baseline taken before create; check whether the lab left them:")
+                for f in new:
+                    print(f"        {f['kind']}  {f['id']}  {f['detail']}")
+            else:
+                print("  OK    everything above was already there before create (baseline match)")
+            print()
     if found == 0:
         print("No billable resources found.")
         return 0
@@ -264,6 +301,7 @@ def register(sub) -> None:
     p.add_argument("--region", action="append", required=True)
     p.add_argument("--all", action="store_true")
     p.add_argument("--fail-on-findings", action="store_true")
+    p.add_argument("--baseline", help="sweep output saved before create; report only what is new")
     p.set_defaults(func=_cmd_sweep)
 
     p = sub.add_parser("aws-verify-clean", help="per-cluster leftover scan after destroy")
