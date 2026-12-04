@@ -200,7 +200,7 @@ _pf_rhel() {
   local n archive key ref
   for n in gpu-burn nccl; do
     key="IMAGE_${n//-/_}"
-    ref="$(python3 -c 'import os,sys; from benchlib.benchmarks import load_images; print(load_images(os.environ["BENCH_ROOT"]).get(sys.argv[1], ""))' "${key^^}")"
+    ref="$(py image-ref "${key^^}")"
     if archive="$(_rhel_archive "$n")"; then
       ok "$n: payload from $archive"
     elif command -v podman >/dev/null && podman image exists "$ref" 2>/dev/null; then
@@ -219,6 +219,9 @@ _pf_rhel() {
     else
       warn "hpl, hpl-mxp: podman is here but no NVIDIA CDI spec (nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml)"
     fi
+    if rhel_selinux_blocks_gpu; then
+      warn "hpl, hpl-mxp: $RHEL_SELINUX_HINT"
+    fi
     if _rhel_archive hpc-benchmarks >/dev/null; then
       ok "hpl, hpl-mxp: NGC image from $(_rhel_archive hpc-benchmarks)"
     else
@@ -228,7 +231,7 @@ _pf_rhel() {
     warn "hpl, hpl-mxp: unavailable (NVIDIA ships HPL only as a container image; needs podman)"
   fi
   if command -v dcgmi >/dev/null; then
-    ok "dcgm: $(dcgmi --version 2>/dev/null | sed -n 's/.*[Vv]ersion *: *//p' | head -n1)"
+    ok "dcgm: $(rhel_dcgm_version)"
   else
     info "dcgm: not installed (NVIDIA datacenter-gpu-manager-4 packages); DCGM diagnostics unavailable"
   fi

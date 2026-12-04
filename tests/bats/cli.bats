@@ -232,3 +232,36 @@ rhel_os() {
   [[ "$output" == *"hpl, hpl-mxp"* ]]
   [[ "$output" == *"dcgm:"* ]]
 }
+
+@test "Mode R podman runs stop first when SELinux keeps containers off the GPUs" {
+  rhel_os
+  STUB_SELINUX=Enforcing run bench run hpl --mode rhel --out "$OUT" --yes
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"setsebool -P container_use_devices on"* ]]
+  [[ "$output" == *"PODMAN_LABEL_DISABLE=1"* ]]
+  # Either remedy gets past the check (to the missing CDI spec on this machine).
+  STUB_SELINUX=Enforcing STUB_CONTAINER_USE_DEVICES=on bench run hpl --mode rhel --out "$OUT" --yes >"$BATS_TEST_TMPDIR/o" 2>&1 || true
+  ! grep -q container_use_devices "$BATS_TEST_TMPDIR/o"
+  grep -q "CDI device" "$BATS_TEST_TMPDIR/o"
+  STUB_SELINUX=Permissive bench run hpl --mode rhel --out "$OUT" --yes >"$BATS_TEST_TMPDIR/o" 2>&1 || true
+  ! grep -q container_use_devices "$BATS_TEST_TMPDIR/o"
+  grep -q "CDI device" "$BATS_TEST_TMPDIR/o"
+  STUB_SELINUX=Enforcing bench run hpl --mode rhel --set PODMAN_LABEL_DISABLE=1 --out "$OUT" --yes >"$BATS_TEST_TMPDIR/o" 2>&1 || true
+  ! grep -q container_use_devices "$BATS_TEST_TMPDIR/o"
+  grep -q "CDI device" "$BATS_TEST_TMPDIR/o"
+}
+
+@test "Mode R reads the DCGM version past dcgmi's leading blank line" {
+  rhel_os
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  # As DCGM 4.8.0 prints it on RHEL 9 (captured 2026-12-05): a blank line first.
+  printf '#!/bin/sh\nprintf "\\ndcgmi  version: 4.8.0\\n\\n"\n' >"$BATS_TEST_TMPDIR/bin/dcgmi"
+  chmod +x "$BATS_TEST_TMPDIR/bin/dcgmi"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" run bench preflight --mode rhel
+  echo "$output"
+  [[ "$output" == *"dcgm: 4.8.0"* ]]
+  source "$ROOT/scripts/lib/rhel.sh"
+  [ "$(PATH="$BATS_TEST_TMPDIR/bin:$PATH" rhel_dcgm_version)" = 4.8.0 ]
+  [ "$(PATH=/usr/bin:/bin rhel_dcgm_version)" = none ]
+}

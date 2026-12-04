@@ -63,7 +63,9 @@ Profiles marked `sustained` need `--approve-load`.
 - Starts its own host engine in the pod and runs `dcgmi diag -r <level> -j`.
 - Levels 3 and 4 are intrusive (full power and thermal load for tens of minutes) and need `--approve-load`.
 - `--set DCGM_PARAMS=test.parameter=value[;...]` passes test parameters (`dcgmi diag -p`) and is recorded as a note.
-  Example: AWS g6 attaches each L4 with a PCIe Gen4 x8 link while DCGM's `pcie` test expects x16 (measured 13.2 GB/s each way, consistent with x8), so `pcie` fails there by default; `DCGM_PARAMS=pcie.min_pci_width=8` is meant to accept the platform's width (the parameter name comes from DCGM's own warning; this override has not yet been run on the lab).
+  Example: AWS g6 attaches each L4 with a PCIe Gen4 x8 link while DCGM's `pcie` test expects x16 (measured 13.2 GB/s each way, consistent with x8), so `pcie` fails there by default.
+  `--set 'DCGM_PARAMS=pcie.h2d_d2h_single_pinned.min_pci_width=8;pcie.h2d_d2h_single_unpinned.min_pci_width=8'` accepts the platform's width.
+  The width is a parameter of each PCIe sub-test: DCGM 4.8.0 silently ignores the shorter `pcie.min_pci_width=8` that its own warning suggests (both forms run on a RHEL 9 L4 server, 2026-12-05).
   Relaxing a threshold is a decision about the platform, not a fix: keep the default on hardware that should link at x16.
 - Runs unprivileged by default.
   If DCGM needs more on your platform, `./bench setup privileged-diag` and `--set DCGM_PRIVILEGED=1` run it privileged, and the run record says so.

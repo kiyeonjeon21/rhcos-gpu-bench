@@ -323,3 +323,23 @@ class ModeRTools(unittest.TestCase):
         self.assertIn("Standalone server", text)
         self.assertNotIn("## Cluster", text)
         self.assertIn("## GPU node gpu01", text)
+
+    def test_inventory_of_a_rhel_server_reports_its_daemons_and_no_rhcos_state(self):
+        # Sections as node-facts.sh prints them on a RHEL 9 server (captured on the AWS L4 run,
+        # 2026-12-05): no rpm-ostree or crio, persistenced running, pgrep -af output for the daemons.
+        from benchlib import inventory
+        facts = inventory.parse_node_facts(
+            "### os-release\nNAME=\"Red Hat Enterprise Linux\"\nVERSION=\"9.9 (Plow)\"\n"
+            "### rpm-ostree\nnode-facts.sh: line 10: rpm-ostree: command not found\n"
+            "### selinux\nEnforcing\ncontainer_use_devices --> on\n"
+            "### crio\nnode-facts.sh: line 10: crio: command not found\n"
+            "### fabricmanager\n857 /usr/bin/nvidia-persistenced\n")
+        inv = {"collection": {"target": "rhel", "collected_at": "t", "toolkit_version": "v"}, "cluster": {},
+               "gpu_nodes": {"gpu01": {"nvidia_smi": {}, "host": facts, "topology": {}}}}
+        text = inventory.summary(inv)
+        self.assertIn("nvidia-persistenced running, nv-fabricmanager not running", text)
+        self.assertNotIn("Layered packages", text)
+        self.assertNotIn("CRI-O", text)
+        self.assertIn("- SELinux Enforcing, container_use_devices on; podman not installed\n", text)
+        self.assertIn("- Host: Red Hat Enterprise Linux 9.9 (Plow), kernel", text)
+        self.assertIn("is the NVIDIA driver installed?", text)

@@ -35,6 +35,17 @@ class Helpers(unittest.TestCase):
         self.assertEqual(b.match_gpu_profile("NVIDIA L4", ROOT).get("ARCH"), "ada")
         self.assertEqual(b.match_gpu_profile("NVIDIA B300 SXM6 AC", ROOT).get("ARCH"), "blackwell-ultra")
 
+    def test_gpu_profiles_skip_hidden_files(self):
+        # A toolkit copied with macOS tar carries "._l4.env" AppleDouble files: binary, not UTF-8.
+        import shutil
+        import tempfile
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        shutil.copytree(os.path.join(ROOT, "profiles", "gpu"), os.path.join(root, "profiles", "gpu"))
+        with open(os.path.join(root, "profiles", "gpu", "._a100.env"), "wb") as fh:
+            fh.write(b"\x00\x05\x16\x07\xa3\xff")
+        self.assertEqual(b.match_gpu_profile("NVIDIA L4", root).get("ARCH"), "ada")
+
 
 class GpuBurn(unittest.TestCase):
     def test_smoke_profile_is_smoke_load(self):
@@ -210,8 +221,9 @@ class HplMxpHostMemory(unittest.TestCase):
 
 class DcgmParams(unittest.TestCase):
     def test_params_are_passed_and_recorded(self):
-        s = spec("dcgm", {"DCGM_LEVEL": "2", "DCGM_PARAMS": "pcie.min_pci_width=8"})
-        self.assertIn("dcgmi diag -r 2 -p 'pcie.min_pci_width=8' -j", s["command"])
+        p = "pcie.h2d_d2h_single_pinned.min_pci_width=8;pcie.h2d_d2h_single_unpinned.min_pci_width=8"
+        s = spec("dcgm", {"DCGM_LEVEL": "2", "DCGM_PARAMS": p})
+        self.assertIn(f"dcgmi diag -r 2 -p '{p}' -j", s["command"])
         self.assertTrue(any("thresholds changed" in n for n in s["notes"]))
 
     def test_shell_metacharacters_are_refused(self):
@@ -248,10 +260,6 @@ class HplDeviceReserve(unittest.TestCase):
         big = gpus(8, name="NVIDIA B300", mib=275040, cc="10.3")
         s = spec("hpl", {"HPL_MEM_FRACTION": "0.8"}, count=8, gpu_list=big)
         self.assertEqual(s["notes"], [])
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class ModeR(unittest.TestCase):
@@ -303,3 +311,25 @@ class ModeR(unittest.TestCase):
                 s = b.build_spec(values["BENCHMARK"], f[:-4], values, "rhel", ["srv"], 8,
                                  gpus(8, "NVIDIA B300 SXM6 AC", 275040, "10.3"), ROOT, "r", node_free_memory=2 << 40)
                 self.assertIn(s["runner"], ("native", "podman"))
+
+
+class PullRef(unittest.TestCase):
+    D = "sha256:848d0dede0058d7fd5aff6a25d4282412090a72a7d6b524ac3aba781331524e7"
+
+    def test_tag_and_digest_keeps_the_digest(self):
+        self.assertEqual(b.pull_ref(f"nvcr.io/nvidia/hpc-benchmarks:26.02.01@{self.D}"),
+                         f"nvcr.io/nvidia/hpc-benchmarks@{self.D}")
+
+    def test_registry_port_is_not_a_tag(self):
+        self.assertEqual(b.pull_ref(f"mirror.lab:5000/nvidia/hpc-benchmarks@{self.D}"),
+                         f"mirror.lab:5000/nvidia/hpc-benchmarks@{self.D}")
+        self.assertEqual(b.pull_ref(f"mirror.lab:5000/nvidia/hpc:1@{self.D}"),
+                         f"mirror.lab:5000/nvidia/hpc@{self.D}")
+
+    def test_without_digest_unchanged(self):
+        self.assertEqual(b.pull_ref("nvcr.io/nvidia/hpc-benchmarks:26.02.01"),
+                         "nvcr.io/nvidia/hpc-benchmarks:26.02.01")
+
+
+if __name__ == "__main__":
+    unittest.main()

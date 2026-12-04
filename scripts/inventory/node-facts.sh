@@ -71,7 +71,9 @@ run cat /proc/driver/nvidia/version
 sec nvidia-params
 run sh -c 'grep -E "^(EnableStreamMemOPs|NVreg_OpenRmEnableUnsupportedGpus)" /proc/driver/nvidia/params'
 sec fabricmanager
-run sh -c 'pgrep -a nv-fabricmanager; pgrep -a nvidia-persistenced'
+# -f: the process name pgrep matches by default is cut to 15 characters, too short for either
+# daemon. The [n] keeps this sh -c command line from matching itself.
+run sh -c 'pgrep -a -f "[n]v-fabricmanager"; pgrep -a -f "[n]vidia-persistenced"'
 sec nvidia-packages
 run sh -c "rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}\n' 'nvidia-*' 'kmod-nvidia*' 'cuda-drivers*' 'datacenter-gpu-manager*' 'libnvidia-*' 2>/dev/null"
 sec time

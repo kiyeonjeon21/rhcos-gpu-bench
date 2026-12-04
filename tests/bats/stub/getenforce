@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Stub getenforce for Mode R CLI tests (STUB_SELINUX, default Disabled).
+echo "${STUB_SELINUX:-Disabled}"

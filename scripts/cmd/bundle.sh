@@ -87,8 +87,9 @@ _bundle_create() {
     _bundle_add_image "$n" "$src" "$root" "$lines"
   done
   local hpc
-  hpc="$(python3 -c 'import os; from benchlib.benchmarks import load_images; print(load_images(os.environ["BENCH_ROOT"]).get("IMAGE_HPC_BENCHMARKS", ""))')"
+  hpc="$(py image-ref IMAGE_HPC_BENCHMARKS --pull)"
   [[ "$hpc" == *@sha256:* ]] || die "IMAGE_HPC_BENCHMARKS must be digest-pinned for a bundle: $hpc"
+  # Digest only: skopeo refuses a reference with both a tag and a digest.
   _bundle_add_image hpc-benchmarks "docker://${hpc}" "$root" "$lines"
   excluded+=("DCGM image: comes with the GPU Operator mirror (operators/), as the ClusterPolicy references it")
 

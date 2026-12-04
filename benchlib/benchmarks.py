@@ -83,7 +83,8 @@ def gpu_facts_from_csv(text: str) -> list:
 def match_gpu_profile(name: str, root: str) -> dict:
     gpu_dir = os.path.join(root, "profiles", "gpu")
     for fname in sorted(os.listdir(gpu_dir)):
-        if not fname.endswith(".env"):
+        # Hidden files are not profiles: macOS tar adds "._<name>" metadata files to an archive.
+        if not fname.endswith(".env") or fname.startswith("."):
             continue
         prof = profiles.load(os.path.join(gpu_dir, fname))
         if re.search(prof.get("MATCH", "^$"), name, re.I):
@@ -447,8 +448,9 @@ def _dcgm(values, ctx):
     level = _int(values, "DCGM_LEVEL", 1)
     if level not in (1, 2, 3, 4):
         raise UserError("DCGM_LEVEL must be 1-4")
-    # Test parameters (dcgmi diag -p), e.g. pcie.min_pci_width=8 where a platform wires the GPU with
-    # fewer lanes than DCGM expects. Changing a pass threshold is a deliberate, recorded decision.
+    # Test parameters (dcgmi diag -p), e.g. pcie.h2d_d2h_single_pinned.min_pci_width=8 where a platform
+    # wires the GPU with fewer lanes than DCGM expects. The width is a per-subtest parameter: DCGM 4.8
+    # ignores "pcie.min_pci_width". Changing a pass threshold is a deliberate, recorded decision.
     params = values.get("DCGM_PARAMS", "")
     notes = []
     if params:
@@ -498,6 +500,21 @@ def load_images(root: str) -> dict:
         images.update({k: v for k, v in profiles.load(local).items() if v})
     images.update({k: v for k, v in os.environ.items() if k.startswith("IMAGE_") and v})
     return images
+
+
+def pull_ref(ref: str) -> str:
+    """The reference to hand skopeo or podman pull. images.env pins "name:tag@sha256:..." so a reader
+    sees the version, but skopeo refuses a reference with both a tag and a digest. The digest alone
+    names the same image, so the tag is dropped."""
+    name, at, digest = ref.partition("@")
+    if not at:
+        return ref
+    # A ":" after the last "/" is a tag; one before it is a registry port (registry:5000/repo).
+    slash = name.rfind("/")
+    colon = name.rfind(":")
+    if colon > slash:
+        name = name[:colon]
+    return f"{name}@{digest}"
 
 
 def build_spec(benchmark: str, profile_name: str, values: dict, mode: str, nodes: list,
@@ -591,7 +608,17 @@ def _cmd_default_profile(args) -> int:
     return 0
 
 
+def _cmd_image_ref(args) -> int:
+    ref = load_images(os.environ.get("BENCH_ROOT", os.getcwd())).get(args.key, "")
+    print(pull_ref(ref) if args.pull and ref else ref)
+    return 0
+
+
 def register(sub) -> None:
+    p = sub.add_parser("image-ref", help="the image reference configured for an IMAGE_* key")
+    p.add_argument("key")
+    p.add_argument("--pull", action="store_true", help="digest-only form for skopeo and podman pull")
+    p.set_defaults(func=_cmd_image_ref)
     p = sub.add_parser("run-spec", help="build the run spec for a benchmark run")
     p.add_argument("benchmark", choices=BENCHMARKS)
     p.add_argument("--profile", required=True)

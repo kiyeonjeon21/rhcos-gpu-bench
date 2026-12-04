@@ -52,7 +52,8 @@ def resolve(name_or_path: str, kind: str, root: str) -> str:
     path = os.path.join(root, "profiles", kind, name_or_path + ".env")
     if not os.path.isfile(path):
         available = sorted(
-            f[:-4] for f in os.listdir(os.path.join(root, "profiles", kind)) if f.endswith(".env")
+            f[:-4] for f in os.listdir(os.path.join(root, "profiles", kind))
+            if f.endswith(".env") and not f.startswith(".")
         )
         raise UserError(f"unknown {kind} profile '{name_or_path}'. Available: {', '.join(available)}")
     return path

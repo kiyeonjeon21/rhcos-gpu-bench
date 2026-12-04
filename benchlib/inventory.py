@@ -408,7 +408,8 @@ def _gpu_node_sections(inv: dict) -> list:
                            f"x{gpu.get('pcie_width_current')}/x{gpu.get('pcie_width_max')} (current/max), NUMA {gpu.get('numa_node')}, "
                            f"MIG {gpu.get('mig_mode') or 'not supported'}, ECC {gpu.get('ecc_mode')}, power limit {gpu.get('power_limit')}")
         else:
-            out.append("- nvidia-smi: not collected (no driver pod on the node?)")
+            out.append("- nvidia-smi: not collected " + ("(is the NVIDIA driver installed?)" if server
+                                                          else "(no driver pod on the node?)"))
         if topo:
             out.append(f"- GPU interconnect: {', '.join(topo.get('gpu_link_types') or []) or 'single GPU'}"
                        f"{' (NVLink)' if topo.get('nvlink') else ''}")
@@ -416,22 +417,33 @@ def _gpu_node_sections(inv: dict) -> list:
             osd = host.get("os") or {}
             dep = osd.get("deployment") or {}
             cpu = host.get("cpu") or {}
-            out.append(f"- Host: {osd.get('name')} {osd.get('version')} (RHEL {osd.get('rhel_version')}), kernel {host.get('kernel')}")
+            rhel = "" if "Red Hat Enterprise Linux" in (osd.get("name") or "") else f" (RHEL {osd.get('rhel_version')})"
+            out.append(f"- Host: {osd.get('name')} {osd.get('version')}{rhel}, kernel {host.get('kernel')}")
             out.append(f"- CPU: {cpu.get('Model name')}, {cpu.get('Socket(s)')} socket(s), {cpu.get('CPU(s)')} CPUs, "
                        f"{cpu.get('NUMA node(s)')} NUMA node(s); memory {round((host.get('memory_kb') or 0) / 1048576, 1)} GiB")
-            out.append(f"- Layered packages: {', '.join(dep.get('layered_packages') or []) or 'none'}; "
-                       f"local overrides: {'yes' if dep.get('local_overrides') else 'none'}")
+            # rpm-ostree state exists on RHCOS only; a RHEL server lists its NVIDIA packages instead.
+            if dep:
+                out.append(f"- Layered packages: {', '.join(dep.get('layered_packages') or []) or 'none'}; "
+                           f"local overrides: {'yes' if dep.get('local_overrides') else 'none'}")
             out.append(f"- Kernel module: {'open' if host.get('open_kernel_module') else 'proprietary' if host.get('open_kernel_module') is False else 'unknown'}"
                        f"; modules loaded: {', '.join(host.get('kernel_modules') or []) or 'none'}")
-            out.append(f"- SELinux {host['selinux'].get('mode')}, container_use_devices {host['selinux'].get('container_use_devices')}; "
-                       f"podman {host.get('podman_version')}; CRI-O {host.get('crio_version')}")
+            engines = f"podman {host.get('podman_version') or 'not installed'}"
+            if host.get("crio_version") or not server:
+                engines += f"; CRI-O {host.get('crio_version') or 'not found'}"
+            out.append(f"- SELinux {host['selinux'].get('mode')}, container_use_devices "
+                       f"{host['selinux'].get('container_use_devices')}; {engines}")
             out.append(f"- CDI kinds: {', '.join(host.get('cdi_kinds') or []) or 'none'}; "
                        f"driver root libcuda: {'yes' if host.get('driver_root_libcuda') else 'no'}")
             nics = len(host.get("pci_mellanox") or []), len(host.get("pci_efa") or []), len(host.get("infiniband_ports") or [])
             out.append(f"- High-speed network: {nics[0]} Mellanox PCI function(s), {nics[1]} EFA device(s), {nics[2]} RDMA port(s)")
             if server:
                 out.append(f"- NVIDIA packages: {', '.join(host.get('nvidia_packages') or []) or 'none found by rpm'}")
-                out.append(f"- Fabric manager / persistence daemon: {'; '.join(host.get('fabricmanager') or []) or 'not running'}")
+                daemons = host.get("fabricmanager") or []
+
+                def state(name):
+                    return "running" if any(name in line for line in daemons) else "not running"
+                out.append(f"- Daemons: nvidia-persistenced {state('nvidia-persistenced')}, "
+                           f"nv-fabricmanager {state('nv-fabricmanager')} (needed only with NVSwitch)")
         else:
             out.append("- Host facts: not collected (skipped with HOST_FACTS=0, or oc debug was not permitted)")
         for problem in fabric_problems(smi or {}):

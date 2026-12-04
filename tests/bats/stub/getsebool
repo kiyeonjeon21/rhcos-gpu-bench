@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Stub getsebool for Mode R CLI tests (STUB_CONTAINER_USE_DEVICES, default off).
+echo "$1 --> ${STUB_CONTAINER_USE_DEVICES:-off}"

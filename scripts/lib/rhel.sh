@@ -149,6 +149,27 @@ rhel_payload() {
   RHEL_PAYLOAD_DIR="$dir"
 }
 
+# Version of the DCGM installed here, or "none". `dcgmi --version` starts with a blank line.
+rhel_dcgm_version() {
+  local v=''
+  command -v dcgmi >/dev/null && v="$(dcgmi --version 2>/dev/null | sed -n 's/.*[Vv]ersion *: *//p' | head -n1)"
+  printf '%s' "${v:-none}"
+}
+
+# SELinux keeps containers off the GPU device nodes (labelled xserver_misc_device_t) unless an
+# administrator turned on container_use_devices: NVML in the container then fails with
+# "Insufficient Permissions" and HPL reports no driver. True when that would block a podman run.
+rhel_selinux_blocks_gpu() {
+  command -v getenforce >/dev/null || return 1
+  [[ "$(getenforce 2>/dev/null)" == Enforcing ]] || return 1
+  [[ "$(getsebool container_use_devices 2>/dev/null)" != *"--> on" ]]
+}
+RHEL_SELINUX_HINT="SELinux is enforcing and container_use_devices is off, so a container cannot open the GPUs.
+  Either an administrator allows containers to use devices (once, for the server):
+    setsebool -P container_use_devices on
+  or this run alone turns off SELinux separation for its container (recorded in run.json):
+    --set PODMAN_LABEL_DISABLE=1"
+
 # The podman image to run for an NGC image, loaded from the bundle when needed. Sets RHEL_IMAGE
 # (what to pass to podman run) and RUN_IMAGE_ID (what the run record names). Not for $(...).
 RHEL_IMAGE=''
@@ -180,7 +201,8 @@ _rhel_versions() {
     echo "persistenced: $(systemctl is-active nvidia-persistenced 2>/dev/null || echo n/a)"
     echo "podman: $(podman --version 2>/dev/null || echo none)"
     echo "selinux: $(getenforce 2>/dev/null || echo n/a)"
-    echo "dcgm: $(dcgmi --version 2>/dev/null | head -n1 || echo none)"
+    echo "container_use_devices: $(getsebool container_use_devices 2>/dev/null | awk '{print $3}')"
+    echo "dcgm: $(rhel_dcgm_version)"
   } >"$RUN_DIR/host-environment.txt" 2>&1
 }
 
@@ -218,7 +240,7 @@ _rhel_native() {
       die "DCGM is not installed on this server (dcgmi, nv-hostengine).
   Install NVIDIA's datacenter-gpu-manager-4 packages for this CUDA major version, or skip DCGM."
     fi
-    RUN_IMAGE_ID="host DCGM $(dcgmi --version 2>/dev/null | sed -n 's/.*[Vv]ersion *: *//p' | head -n1)"
+    RUN_IMAGE_ID="host DCGM $(rhel_dcgm_version)"
   elif ((DRY_RUN)); then
     local src
     if src="$(_rhel_archive "$name")"; then
@@ -281,6 +303,14 @@ _rhel_podman() {
   local work="$1" name image
   command -v podman >/dev/null || die "$(spec_get benchmark) runs from NVIDIA's container image and needs podman on this server
   (dnf install podman), plus a CDI spec for the GPUs (nvidia-container-toolkit: nvidia-ctk cdi generate)."
+  if rhel_selinux_blocks_gpu && [[ "$(spec_get profile.PODMAN_LABEL_DISABLE 2>/dev/null)" != 1 ]]; then
+    if ((DRY_RUN)); then
+      warn "$RHEL_SELINUX_HINT
+  A real run would stop here."
+    else
+      die "$RHEL_SELINUX_HINT"
+    fi
+  fi
   name="$(_rhel_payload_name)"
   local specs="$RUN_DIR/cdi-specs.txt" f
   : >"$specs"
@@ -304,7 +334,8 @@ _rhel_podman() {
     info "[dry-run] would run $(spec_get image) under podman with ${devices[*]}"
     return 0
   fi
-  rhel_podman_image "$name" "$(spec_get image)"
+  # Digest only: skopeo, and so podman's oci and docker transports, refuse "name:tag@sha256:...".
+  rhel_podman_image "$name" "$(py image-ref "$(spec_get image_key)" --pull)"
   image="$RHEL_IMAGE"
 
   chmod 1777 "$RUN_DIR/raw"
