@@ -84,7 +84,7 @@ Results have the same format as Modes A-C, so a RHEL baseline can later be compa
 | Benchmark | How it runs on the server | Needs on the server |
 | --- | --- | --- |
 | gpu-burn, nccl (single server) | payload binaries as a process of the invoking user | NVIDIA driver |
-| hpl, hpl-mxp | NVIDIA's NGC image under podman, GPUs through CDI | podman, and a CDI spec from the NVIDIA Container Toolkit (`nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`) |
+| hpl, hpl-mxp | NVIDIA's NGC image under podman, GPUs through CDI | podman, a CDI spec from the NVIDIA Container Toolkit (`nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`), and with SELinux enforcing the `container_use_devices` boolean (see below) |
 | dcgm | the server's own DCGM (`dcgmi`); uses the running host engine or starts a private one | NVIDIA `datacenter-gpu-manager-4` packages |
 | vdbench | payload (Vdbench and a JRE) on a dedicated mount point | the Vdbench image built at the site |
 | nccl across servers | not offered | |
@@ -94,6 +94,30 @@ Where the binaries come from:
 1. `images/<name>.oci.tar` of the offline bundle around the toolkit (or `BENCH_IMAGES_DIR`): `benchlib/ociextract.py` unpacks `/opt/rhcos-gpu-bench/payload` from the archive with the Python standard library, verifying every blob against its digest, into `.cache/payload/<name>-<digest>/`.
    No container engine is needed.
 2. Otherwise, a podman image of the same name already on the server.
+
+Preparing a server: these administrator steps are the ones run on the lab's RHEL 9 L4 server (2026-12-05); the toolkit does none of them.
+
+```sh
+# NVIDIA driver from NVIDIA's CUDA repository (open kernel modules, built by DKMS from EPEL).
+dnf config-manager --add-repo https://developer.download.nvidia.com/compute/cuda/repos/rhel9/x86_64/cuda-rhel9.repo
+dnf install https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm
+dnf install nvidia-open        # then reboot, or modprobe nvidia
+# For HPL and HPL-MxP only:
+dnf install podman nvidia-container-toolkit
+nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+setsebool -P container_use_devices on
+# For DCGM diagnostics only:
+dnf install datacenter-gpu-manager-4-cuda13
+```
+
+- DKMS builds the module for the kernel whose `kernel-devel` it finds.
+  On the lab server the RHEL 9.6 AMI's kernel had no matching `kernel-devel` in the enabled repositories, so the module was built only for the 9.9 kernel that `dnf update` installed, and needed a reboot into it.
+  Check `dkms status` against `uname -r` before running anything.
+- With SELinux enforcing, containers cannot open the GPU device nodes (`xserver_misc_device_t`) unless `container_use_devices` is on.
+  NVML in the container then fails with "Insufficient Permissions", and SELinux logs no denial for it.
+  The toolkit checks this before starting a podman run and in preflight.
+  Instead of the boolean, `--set PODMAN_LABEL_DISABLE=1` turns off SELinux separation for that one container and records it in `run.json`.
+- AWS g6 and similar platforms attach the GPU with fewer PCIe lanes than DCGM's `pcie` test expects; see [benchmarks.md](benchmarks.md) for the per-sub-test `DCGM_PARAMS` override.
 
 What the toolkit does and does not do on the server:
 
@@ -105,7 +129,7 @@ What the toolkit does and does not do on the server:
 
 How far a RHEL result says something about OpenShift: the GPU, NVSwitch, memory, power, cooling, firmware and driver determine these benchmarks, not whether the OS is RHEL or RHCOS (RHCOS is built from RHEL packages).
 Use the RHEL minor version and NVIDIA driver version the cluster will use, and the RHEL numbers become the baseline for the same benchmarks under OpenShift.
-That comparison has not been run yet; see the [validation matrix](validation-matrix.md).
+On one L4 type, Mode R on RHEL 9.9 and Mode C on OpenShift 4.20 agreed within 3% for gpu-burn, NCCL and HPL, with different driver versions and instance sizes; see the [validation matrix](validation-matrix.md).
 
 ## Reaching the host: `--via agent` or `--via ssh`
 
