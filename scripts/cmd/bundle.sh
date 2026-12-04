@@ -36,7 +36,10 @@ _bundle_add_image() {
   local name="$1" src="$2" dir="$3" lines="$4" archive digest
   archive="images/$name.oci.tar"
   info "image $name <- $src"
-  skopeo copy --quiet "$src" "oci-archive:$dir/$archive:$name" || die "could not save $src"
+  # Always the linux/amd64 image: from a multi-arch source (the NGC image also ships arm64), skopeo
+  # would otherwise pick the platform of the machine building the bundle.
+  skopeo copy --quiet --override-os linux --override-arch amd64 "$src" "oci-archive:$dir/$archive:$name" \
+    || die "could not save $src"
   digest="$(skopeo inspect --format '{{.Digest}}' "oci-archive:$dir/$archive:$name")"
   python3 -c 'import json,sys; print(json.dumps({"name":sys.argv[1],"source":sys.argv[2],"digest":sys.argv[3],"archive":sys.argv[4]}))' \
     "$name" "$src" "$digest" "$archive" >>"$lines"
