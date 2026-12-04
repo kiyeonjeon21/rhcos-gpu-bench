@@ -31,6 +31,18 @@ mapfile -t SHELL_FILES < <({
   git ls-files -co --exclude-standard -- 'scripts/*.sh' 'tests/bats/stub/*'
 } | sort -u)
 
+# shellcheck source=scripts/dev/tool-versions.env
+source "$ROOT/scripts/dev/tool-versions.env"
+version_warnings=()
+if command -v shellcheck >/dev/null; then
+  v="$(shellcheck --version | sed -n 's/^version: //p')"
+  [[ "$v" == "$SHELLCHECK_VERSION" ]] || version_warnings+=("shellcheck $v (CI uses $SHELLCHECK_VERSION)")
+fi
+if command -v shfmt >/dev/null; then
+  v="$(shfmt --version)"
+  [[ "${v#v}" == "$SHFMT_VERSION" ]] || version_warnings+=("shfmt ${v#v} (CI uses $SHFMT_VERSION)")
+fi
+
 if need shellcheck; then step shellcheck shellcheck -x "${SHELL_FILES[@]}"; fi
 if need shfmt; then step shfmt shfmt -d "${SHELL_FILES[@]}"; fi
 step "python unittest" python3 -m unittest discover -s tests/python -t . -q
@@ -52,6 +64,7 @@ step "no secrets in tracked files" bash -c '! git grep -n -I -E "(AKIA[A-Z0-9]{1
 
 echo
 if ((${#missing[@]})); then echo "tools not installed (their checks did not run): ${missing[*]}"; fi
+if ((${#version_warnings[@]})); then echo "WARN: tool versions differ from CI, results may differ: ${version_warnings[*]}"; fi
 if ((${#failed[@]})); then
   echo "FAILED: ${failed[*]}"
   exit 1
