@@ -310,6 +310,9 @@ HEADER_ALIASES = {"clocks.current.sm": "clocks.sm", "clocks.current.memory": "cl
                   "clocks.current.graphics": "clocks.gr"}
 
 
+_XID = re.compile(r"NVRM: Xid \(")
+
+
 def summarize_telemetry(csv_text: str) -> dict:
     reader = csv.reader(io.StringIO(csv_text))
     header = None
@@ -442,8 +445,13 @@ def parse_run(run_dir: str) -> dict:
     before = smi_health(_read(os.path.join(raw, "nvidia-smi-before.xml")))
     after = smi_health(_read(os.path.join(raw, "nvidia-smi-after.xml")))
     metrics["gpu_health"] = {"before": before, "after": after, "delta": health_delta(before, after) if after else {}}
-    events = _read(os.path.join(run_dir, "events.log"))
-    metrics["xid_events"] = [l for l in events.splitlines() if "Xid" in l]
+    events_path = os.path.join(run_dir, "events.log")
+    events = _read(events_path)
+    # Only real driver reports count ("NVRM: Xid (PCI:0000:31:00): 79, ..."); events.log also carries
+    # notes such as "kernel log not readable ...; Xid events were not collected".
+    metrics["xid_events"] = [l for l in events.splitlines() if _XID.search(l)]
+    # An empty events.log means the log was read and had nothing new.
+    metrics["kernel_log_collected"] = os.path.isfile(events_path) and "kernel log not readable" not in events
     return metrics
 
 

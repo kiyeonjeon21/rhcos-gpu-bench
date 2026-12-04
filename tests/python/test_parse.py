@@ -155,5 +155,38 @@ class Captured(unittest.TestCase):
         self.assertIn("sw_power_cap", t["gpus"]["0"]["clock_event_reason_samples"])
 
 
+class KernelEvents(unittest.TestCase):
+    def _run(self, events):
+        import json
+        import os
+        import tempfile
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "raw"))
+        with open(os.path.join(d, "run-spec.json"), "w") as fh:
+            json.dump({"benchmark": "gpu-burn", "result_class": "gpu-burn-fp32"}, fh)
+        with open(os.path.join(d, "raw", "stdout.log"), "w") as fh:
+            fh.write(fixture("outputs", "captured-gpu-burn-l4x1-smoke.log"))
+        with open(os.path.join(d, "events.log"), "w") as fh:
+            fh.write(events)
+        return parse.parse_run(d)
+
+    def test_note_about_unreadable_log_is_not_an_xid(self):
+        # Seen on the lab when the GPU node was removed before the run's events were read.
+        m = self._run("n1: kernel log not readable for n1; Xid events were not collected\n")
+        self.assertEqual(m["xid_events"], [])
+        self.assertFalse(m["kernel_log_collected"])
+
+    def test_empty_log_means_collected_and_clean(self):
+        m = self._run("")
+        self.assertEqual(m["xid_events"], [])
+        self.assertTrue(m["kernel_log_collected"])
+
+    def test_driver_xid_is_counted(self):
+        m = self._run("n1: [ 12.3] NVRM: Xid (PCI:0000:31:00): 79, pid=1, GPU has fallen off the bus.\n"
+                      "n1: [ 12.4] NVRM: GPU at PCI:0000:31:00: GPU-x\n")
+        self.assertEqual(len(m["xid_events"]), 1)
+        self.assertTrue(m["kernel_log_collected"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -97,7 +97,8 @@ def rows(runs: list) -> list:
     out = []
     for r in runs:
         run, m = r["run"], r["metrics"]
-        h = run.get("headline") or m.get("headline") or {}
+        # metrics.json is the parser's latest word (re-parsing updates it); run.json keeps a copy.
+        h = m.get("headline") or run.get("headline") or {}
         delta = (m.get("gpu_health") or {}).get("delta") or {}
         ecc_new = sum(sum(v.get("ecc_delta", {}).values()) for v in delta.values())
         out.append({
@@ -121,7 +122,10 @@ def rows(runs: list) -> list:
             "avg_power_w": _tele_stat(m, "power.draw", "avg"),
             "avg_sm_clock_mhz": _tele_stat(m, "clocks.sm", "avg"),
             "clock_event_reasons": _throttle(m),
-            "xid_events": len(m.get("xid_events") or []),
+            # "n/a" when the kernel log could not be read: zero would claim a clean run.
+            "xid_events": len(m.get("xid_events") or []) if m.get("kernel_log_collected", True) else "n/a",
+            # Which checks failed (DCGM tests), so a failed run says why without opening it.
+            "failed_checks": ", ".join(t.get("name", "?") for t in m.get("tests") or [] if t.get("status") == "fail"),
             "new_ecc_errors": ecc_new,
             "image_digest": run.get("image_digest"),
             "security_deviations": "; ".join(run.get("security_deviations") or []),
@@ -145,12 +149,16 @@ def to_csv(table: list) -> str:
     return buf.getvalue()
 
 
-def _fmt(v) -> str:
+def _fmt(v, digits=None) -> str:
+    """Numbers for people: thousands separators, no padded zeros ("56", "52.4", "11,472")."""
     if v is None:
         return "-"
-    if isinstance(v, float):
-        return f"{v:,.2f}" if abs(v) < 1000 else f"{v:,.0f}"
-    return str(v)
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return str(v)
+    if digits is None:
+        digits = 0 if abs(v) >= 1000 else 2
+    text = f"{v:,.{digits}f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 def to_markdown(table: list, title: str) -> str:
@@ -166,8 +174,10 @@ def to_markdown(table: list, title: str) -> str:
     for r in table:
         gpu = f"{r['gpu_count']}x {r['gpu_model']}" if r.get("gpu_model") else "-"
         res = f"{_fmt(r['value'])} {r['unit'] or ''}".strip() if r["value"] is not None else "-"
+        if r.get("failed_checks"):
+            res += f" (failed: {r['failed_checks']})"
         out.append(f"| {r['benchmark']} | {r['profile']} | {r['mode']} | {r['nodes']} | {gpu} | {r['status']} | "
-                   f"{res} | {_fmt(r['max_temp_c'])} | {_fmt(r['avg_power_w'])} | {r['clock_event_reasons']} | {r['xid_events']} |")
+                   f"{res} | {_fmt(r['max_temp_c'], 0)} | {_fmt(r['avg_power_w'], 1)} | {r['clock_event_reasons']} | {r['xid_events']} |")
     out.append("")
     devs = [r for r in table if r["security_deviations"]]
     if devs:
@@ -186,9 +196,11 @@ h1{font-size:22px;margin:0 0 4px} h2{font-size:17px;margin:32px 0 8px} h3{font-s
 .card{background:#fff;border:1px solid #e1e4ea;border-radius:8px;padding:12px 16px;min-width:120px}
 .card b{display:block;font-size:22px}
 table{border-collapse:collapse;width:100%;background:#fff;border:1px solid #e1e4ea;border-radius:8px;overflow:hidden}
-th,td{padding:7px 10px;border-bottom:1px solid #eef0f3;text-align:left;vertical-align:top;font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto}
+th,td{white-space:nowrap;padding:7px 10px;border-bottom:1px solid #eef0f3;text-align:left;vertical-align:top;font-variant-numeric:tabular-nums}
 th{background:#f0f2f5;font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.03em;color:#4a5263}
 td.num{text-align:right}
+.why{display:block;color:#9b1c1c;font-size:12px}
 .s{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600}
 .s-passed{background:#e3f4e8;color:#17663a}.s-failed,.s-error{background:#fde8e8;color:#9b1c1c}
 .s-timeout,.s-unparsed{background:#fff4dc;color:#8a5a00}
@@ -243,13 +255,20 @@ def _telemetry_series(run_dir: str, key: str) -> list:
     return series
 
 
+def _short_nodes(nodes: str) -> str:
+    """ip-10-0-20-170.ec2.internal -> ip-10-0-20-170; the full name stays in the cell's title."""
+    return ",".join(n.split(".", 1)[0] for n in (nodes or "").split(","))
+
+
 def _bar_chart(table: list) -> str:
     groups: dict = {}
     for r in table:
         if isinstance(r["value"], (int, float)) and r["status"] in ("passed", "failed"):
-            groups.setdefault((r["benchmark"], r["metric"], r["unit"]), []).append(r)
+            # Same grouping as compare: only runs of the same test are put side by side.
+            key = (r["benchmark"], r["result_class"], r["profile"], r["gpu_count"], r["metric"], r["unit"])
+            groups.setdefault(key, []).append(r)
     out = []
-    for (bench, metric, unit), rs in groups.items():
+    for (bench, _rc, profile, _n, metric, unit), rs in groups.items():
         if len(rs) < 2:
             continue
         mx = max(r["value"] for r in rs) or 1
@@ -259,11 +278,13 @@ def _bar_chart(table: list) -> str:
         for i, r in enumerate(rs):
             y = i * (bw + gap) + 5
             ln = (w - 260) * r["value"] / mx
-            lab = html.escape(f"{r['mode']} | {r['nodes']} | {r['gpu_count']}x {r['gpu_model'] or ''}")
-            bars.append(f'<text x="0" y="{y + 15}">{lab[:42]}</text>'
+            node = _short_nodes(r["nodes"])
+            when = (r.get("started_at") or "")[5:16].replace("T", " ")
+            lab = html.escape(f"{r['mode']} · {node} · {when}")
+            bars.append(f'<text x="0" y="{y + 15}">{lab[:44]}</text>'
                         f'<rect x="250" y="{y}" width="{ln:.1f}" height="{bw}" rx="3" fill="#3563c9"/>'
                         f'<text x="{256 + ln:.1f}" y="{y + 15}">{_fmt(r["value"])}</text>')
-        out.append(f"<h3>{html.escape(bench)}: {html.escape(metric or '')} ({html.escape(unit or '')})</h3>"
+        out.append(f"<h3>{html.escape(bench)} / {html.escape(str(profile))}: {html.escape(metric or '')} ({html.escape(unit or '')})</h3>"
                    f'<svg width="{w + 80}" height="{h}" role="img">{"".join(bars)}</svg>')
     return "".join(out)
 
@@ -278,10 +299,11 @@ def to_html(table: list, runs: list, title: str) -> str:
     for r in table:
         gpu = f"{r['gpu_count']}x {r['gpu_model']}" if r.get("gpu_model") else "-"
         res = f"{_fmt(r['value'])} {r['unit'] or ''}" if r["value"] is not None else "-"
+        why = f"<span class='why'>failed: {e(r['failed_checks'])}</span>" if r.get("failed_checks") else ""
         body.append(f"<tr><td>{e(str(r['benchmark']))}</td><td>{e(str(r['profile']))}</td><td>{e(str(r['mode']))}</td>"
-                    f"<td>{e(r['nodes'])}</td><td>{e(gpu)}</td><td><span class='s s-{e(str(r['status']))}'>{e(str(r['status']))}</span></td>"
-                    f"<td class='num'>{e(res)}</td><td class='num'>{_fmt(r['max_temp_c'])}</td><td class='num'>{_fmt(r['avg_power_w'])}</td>"
-                    f"<td class='num'>{_fmt(r['avg_sm_clock_mhz'])}</td><td>{e(r['clock_event_reasons'])}</td>"
+                    f"<td title='{e(r['nodes'])}'>{e(_short_nodes(r['nodes']))}</td><td>{e(gpu)}</td><td><span class='s s-{e(str(r['status']))}'>{e(str(r['status']))}</span></td>"
+                    f"<td class='num'>{e(res)}{why}</td><td class='num'>{_fmt(r['max_temp_c'], 0)}</td>"
+                    f"<td class='num'>{_fmt(r['avg_power_w'], 1)}</td><td class='num'>{_fmt(r['avg_sm_clock_mhz'], 0)}</td><td>{e(r['clock_event_reasons'])}</td>"
                     f"<td class='num'>{r['xid_events']}</td></tr>")
     details = []
     for r, row in zip(runs, table):
@@ -312,8 +334,8 @@ def to_html(table: list, runs: list, title: str) -> str:
             f"from {len(table)} run(s).</p><div class='cards'>{cards}</div>"
             f"<p class='note'><b>passed</b> means the benchmark completed and its own correctness check passed. "
             f"Numbers are as measured on this system; no expected or peak values are implied.</p>"
-            f"<h2>Runs</h2><table>{head}{''.join(body)}</table>"
-            f"<h2>Comparison</h2>{_bar_chart(table) or '<p class=note>Nothing to compare (needs two or more runs of the same benchmark).</p>'}"
+            f"<h2>Runs</h2><div class=scroll><table>{head}{''.join(body)}</table></div>"
+            f"<h2>Comparison</h2>{_bar_chart(table) or '<p class=note>Nothing to compare (needs two or more runs of the same benchmark, profile and GPU count).</p>'}"
             f"<h2>Run details</h2>{''.join(details)}</main></body></html>\n")
 
 
@@ -357,6 +379,8 @@ def compare_markdown(cmp: list) -> str:
     for r in cmp:
         delta = "baseline" if r["run_id"] == r["baseline_run"] else (f"{r['delta_pct']:+.2f}%" if r["delta_pct"] is not None else "-")
         res = f"{_fmt(r['value'])} {r['unit'] or ''}".strip() if r["value"] is not None else "-"
+        if r.get("failed_checks"):
+            res += f" (failed: {r['failed_checks']})"
         out.append(f"| {r['benchmark']} | {r['result_class'] or '-'} | {r['profile']} | {r['gpu_count']} | {r['mode']} | {r['nodes']} | "
                    f"{r['gpu_model']}{' (mixed)' if r['mixed_gpu_models'] else ''} | {r['status']} | {res} | {delta} |")
     return "\n".join(out) + "\n"
