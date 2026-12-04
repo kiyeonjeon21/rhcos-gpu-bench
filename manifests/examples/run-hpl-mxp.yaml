@@ -193,10 +193,12 @@ data:
       "cpu": "",
       "memory": "73760Mi",
       "security": "restricted",
+      "runner": null,
       "storage": null,
       "supported_modes": [
         "job",
-        "podman"
+        "podman",
+        "rhel"
       ],
       "result_class": "hpl-mxp",
       "hpl": {

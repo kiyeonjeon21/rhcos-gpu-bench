@@ -29,6 +29,10 @@ def toolkit_version(root: str) -> str:
     return f"{__version__}+{rev}" if rev else __version__
 
 
+MODE_LABELS = {"job": "C: OpenShift Job", "podman": "B: Podman on node", "host": "A: host native",
+               "rhel": "R: RHEL server (no OpenShift)"}
+
+
 def _admitted_scc(run_dir: str):
     try:
         with open(os.path.join(run_dir, "pod.json"), encoding="utf-8") as fh:
@@ -72,7 +76,8 @@ def finalize(run_dir: str, args) -> dict:
         "profile": spec.get("profile_name"),
         "parameters": spec.get("profile"),
         "mode": spec.get("mode"),
-        "mode_label": {"job": "C: OpenShift Job", "podman": "B: Podman on node", "host": "A: host native"}.get(spec.get("mode")),
+        "mode_label": MODE_LABELS.get(spec.get("mode")),
+        "runner": spec.get("runner"),
         "nodes": spec.get("nodes"),
         "gpu_count": spec.get("gpu_count"),
         "gpus": spec.get("gpus"),
@@ -92,6 +97,8 @@ def finalize(run_dir: str, args) -> dict:
         "started_at": _read(os.path.join(raw, "started_at")) or None,
         "finished_at": _read(os.path.join(raw, "finished_at")) or None,
         "cluster": {"api": args.cluster_api, "id": args.cluster_id, "version": args.cluster_version},
+        # Mode R: the standalone server itself (there is no cluster).
+        "host": {"hostname": args.host_name, "os": args.host_os, "kernel": args.host_kernel} if args.host_name else None,
         "toolkit_version": toolkit_version(os.environ.get("BENCH_ROOT", os.getcwd())),
         "notes": (spec.get("notes") or []) + (args.note or []),
         "headline": metrics.get("headline"),
@@ -114,6 +121,9 @@ def register(sub) -> None:
     p.add_argument("--cluster-api", default="")
     p.add_argument("--cluster-id", default="")
     p.add_argument("--cluster-version", default="")
+    p.add_argument("--host-name", default="")
+    p.add_argument("--host-os", default="")
+    p.add_argument("--host-kernel", default="")
     p.add_argument("--note", action="append")
     p.add_argument("--security-deviation", action="append")
     p.set_defaults(func=_cmd)

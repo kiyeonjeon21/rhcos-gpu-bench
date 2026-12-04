@@ -228,10 +228,12 @@ data:
       "cpu": "",
       "memory": "",
       "security": "restricted",
+      "runner": null,
       "storage": null,
       "supported_modes": [
         "job",
-        "podman"
+        "podman",
+        "rhel"
       ],
       "result_class": "hpl-fp64-native",
       "hpl": {

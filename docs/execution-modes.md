@@ -11,6 +11,8 @@
 | Benchmarks | all | gpu-burn, nccl (single node), hpl, hpl-mxp, dcgm, vdbench | gpu-burn, nccl (single node), vdbench |
 | Multi-node | yes (launcher + worker pods) | no | no |
 
+Mode R (`--mode rhel`) is not an OpenShift mode: it runs on a standalone RHEL server before any cluster exists; see [Mode R](#mode-r-a-rhel-server-without-openshift) below.
+
 Mode C is what you should use to validate a cluster.
 Modes A and B exist to answer "does running outside Kubernetes change the result?" and "does this benchmark work at all on RHCOS without the platform in the way?".
 They rely on how the GPU Operator lays out files on the host, which is not a documented interface; see [research.md](research.md) sections 3 and 4.
@@ -64,6 +66,46 @@ Not done, on purpose:
 
 HPL and HPL-MxP are not offered in Mode A: NVIDIA ships them only inside the NGC image, linked against HPC-X, and there is no host build to run.
 DCGM is not offered either: installing DCGM on RHCOS would be a host modification.
+
+## Mode R: a RHEL server without OpenShift
+
+For hardware acceptance when GPU servers arrive and before OpenShift is installed on them.
+The hardware team installs the NVIDIA driver the usual RHEL way and runs `./bench` on the server itself, as a command-line tool; no containers or Kubernetes knowledge is needed for gpu-burn, NCCL and DCGM.
+Results have the same format as Modes A-C, so a RHEL baseline can later be compared with the same benchmark under OpenShift (`./bench compare --set BASELINE=rhel`).
+
+```sh
+./bench preflight --mode rhel          # driver, NVSwitch fabric, what can run here
+./bench inventory --mode rhel          # GPUs, topology, host, NVIDIA packages
+./bench smoke --mode rhel              # gpu-burn 30 s, NCCL, DCGM r1 if DCGM is installed
+./bench run hpl --mode rhel --profile hpl --approve-load
+./bench report results/
+```
+
+| Benchmark | How it runs on the server | Needs on the server |
+| --- | --- | --- |
+| gpu-burn, nccl (single server) | payload binaries as a process of the invoking user | NVIDIA driver |
+| hpl, hpl-mxp | NVIDIA's NGC image under podman, GPUs through CDI | podman, and a CDI spec from the NVIDIA Container Toolkit (`nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`) |
+| dcgm | the server's own DCGM (`dcgmi`); uses the running host engine or starts a private one | NVIDIA `datacenter-gpu-manager-4` packages |
+| vdbench | payload (Vdbench and a JRE) on a dedicated mount point | the Vdbench image built at the site |
+| nccl across servers | not offered | |
+
+Where the binaries come from:
+
+1. `images/<name>.oci.tar` of the offline bundle around the toolkit (or `BENCH_IMAGES_DIR`): `benchlib/ociextract.py` unpacks `/opt/rhcos-gpu-bench/payload` from the archive with the Python standard library, verifying every blob against its digest, into `.cache/payload/<name>-<digest>/`.
+   No container engine is needed.
+2. Otherwise, a podman image of the same name already on the server.
+
+What the toolkit does and does not do on the server:
+
+- It refuses to run on an OpenShift node (RHCOS): those are benchmarked through the cluster.
+- It refuses busy GPUs, and stops when an NVSwitch fabric is not ready (fabric manager not running or failed), because CUDA cannot use those GPUs.
+- It never installs packages, generates CDI specs, starts services or changes driver settings; preflight says what is missing and the administrator decides.
+- Processes run as the invoking user. Root is not required, but without it the kernel log (Xid events) may be unreadable and DCGM may refuse some tests; `sudo -i` is simplest.
+- Runs are in the foreground. Over SSH, start long runs inside `tmux` or `screen`.
+
+How far a RHEL result says something about OpenShift: the GPU, NVSwitch, memory, power, cooling, firmware and driver determine these benchmarks, not whether the OS is RHEL or RHCOS (RHCOS is built from RHEL packages).
+Use the RHEL minor version and NVIDIA driver version the cluster will use, and the RHEL numbers become the baseline for the same benchmarks under OpenShift.
+That comparison has not been run yet; see the [validation matrix](validation-matrix.md).
 
 ## Reaching the host: `--via agent` or `--via ssh`
 

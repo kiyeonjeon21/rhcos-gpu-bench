@@ -200,13 +200,21 @@ def parse_cdi_specs(text: str) -> dict:
     return kinds
 
 
-def pick_cdi_devices(kinds: dict, uuids: list, all_gpus: bool) -> list:
+def pick_cdi_devices(kinds: dict, uuids: list, all_gpus: bool, indices: list = None) -> list:
+    """CDI device names for the requested GPUs: by UUID, "all", or by index.
+
+    The GPU Operator names devices by UUID. `nvidia-ctk cdi generate` on a RHEL server names them by
+    index, by UUID, or both, depending on its version and --device-name-strategy; indices are the
+    fallback when UUID names are absent.
+    """
     for kind in ("k8s.device-plugin.nvidia.com/gpu", "nvidia.com/gpu"):
         names = set(kinds.get(kind, []))
         if uuids and all(u in names for u in uuids):
             return [f"{kind}={u}" for u in uuids]
         if all_gpus and "all" in names:
             return [f"{kind}=all"]
+        if indices and all(str(i) in names for i in indices):
+            return [f"{kind}={i}" for i in indices]
     if all_gpus and "all" in kinds.get("management.nvidia.com/gpu", []):
         return ["management.nvidia.com/gpu=all"]
     return []
@@ -216,7 +224,8 @@ def _cmd_cdi_devices(args) -> int:
     with open(args.specs, encoding="utf-8") as fh:
         kinds = parse_cdi_specs(fh.read())
     uuids = [u for u in args.uuids.split() if u]
-    for dev in pick_cdi_devices(kinds, uuids, args.all):
+    indices = [i for i in args.indices.split() if i]
+    for dev in pick_cdi_devices(kinds, uuids, args.all, indices):
         print(dev)
     return 0
 
@@ -225,5 +234,6 @@ def register_cdi(sub) -> None:
     p = sub.add_parser("cdi-devices", help="pick CDI device names for the requested GPUs")
     p.add_argument("--specs", required=True)
     p.add_argument("--uuids", default="")
+    p.add_argument("--indices", default="", help="GPU indices, the fallback for index-named CDI devices")
     p.add_argument("--all", action="store_true", help="the run uses every GPU on the node")
     p.set_defaults(func=_cmd_cdi_devices)

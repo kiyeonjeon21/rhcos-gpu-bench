@@ -95,6 +95,27 @@ def parse_smi_xml(text: str) -> dict:
     }
 
 
+def fabric_problems(smi: dict) -> list:
+    """GPUs on an NVSwitch system whose fabric is not up. CUDA cannot use them until it is.
+
+    nvidia-smi reports the fabric per GPU on NVSwitch systems: state "Not Started" -> "In Progress" ->
+    "Completed", and a healthy GPU ends at "Completed" with status "Success" (NVIDIA MNNVL user guide).
+    "Completed" with another status (e.g. "Unknown Error") is a failed registration. Other GPUs report
+    N/A or "Not Supported"; both are fine. The XML element names (fabric/state, fabric/status) have not
+    been seen on a real NVSwitch system yet: if they differ, this finds nothing rather than failing.
+    """
+    out = []
+    for g in smi.get("gpus") or []:
+        state, status = g.get("fabric_state"), g.get("fabric_status")
+        if state in (None, "Not Supported"):
+            continue
+        if state != "Completed":
+            out.append(f"{g.get('pci_bus_id')}: NVSwitch fabric state {state}")
+        elif status not in (None, "Success"):
+            out.append(f"{g.get('pci_bus_id')}: NVSwitch fabric status {status}")
+    return out
+
+
 def parse_topo(text: str) -> dict:
     """nvidia-smi topo -m: tab-separated GPU/NIC link matrix plus CPU/NUMA affinity per GPU."""
     lines = [l for l in text.splitlines() if l.strip()]
@@ -218,6 +239,8 @@ def parse_node_facts(text: str) -> dict:
     facts["nvidia_kernel_module"] = s.get("nvidia-module", "").splitlines()[0] if s.get("nvidia-module") else None
     facts["open_kernel_module"] = "Open Kernel Module" in s.get("nvidia-module", "") if s.get("nvidia-module") else None
     facts["fabricmanager"] = [l for l in s.get("fabricmanager", "").splitlines() if l]
+    facts["nvidia_packages"] = sorted(l for l in s.get("nvidia-packages", "").splitlines()
+                                      if l and "not installed" not in l and not l.startswith("error"))
     return facts
 
 
@@ -339,6 +362,9 @@ def summary(inv: dict) -> str:
     meta = inv.get("collection") or {}
     out.append(f"Collected {meta.get('collected_at', '?')} by rhcos-gpu-bench {meta.get('toolkit_version', '?')}.")
     out.append("")
+    if meta.get("target") == "rhel":
+        out.append("Standalone server (Mode R): no OpenShift cluster.")
+        return "\n".join(out + _gpu_node_sections(inv))
     out.append("## Cluster")
     out.append("")
     out.append(f"- OpenShift {c.get('version')} ({c.get('channel') or 'no channel'}), platform {c.get('platform')}, "
@@ -364,6 +390,13 @@ def summary(inv: dict) -> str:
         out.append(f"| {n['name']} | {','.join(n['roles'])} | {n.get('instance_type') or '-'} | "
                    f"{'yes' if n['ready'] else 'no'} | {'yes' if n['unschedulable'] else 'no'} | "
                    f"{n.get('gpu_allocatable') or '-'} | {n['gpu_labels'].get('gpu.product', '-')} | {n.get('os_image')} |")
+    out += _gpu_node_sections(inv)
+    return "\n".join(out)
+
+
+def _gpu_node_sections(inv: dict) -> list:
+    out = []
+    server = (inv.get("collection") or {}).get("target") == "rhel"
     for name, g in inv.get("gpu_nodes", {}).items():
         smi, host, topo = g["nvidia_smi"], g["host"], g["topology"]
         out += ["", f"## GPU node {name}", ""]
@@ -396,10 +429,15 @@ def summary(inv: dict) -> str:
                        f"driver root libcuda: {'yes' if host.get('driver_root_libcuda') else 'no'}")
             nics = len(host.get("pci_mellanox") or []), len(host.get("pci_efa") or []), len(host.get("infiniband_ports") or [])
             out.append(f"- High-speed network: {nics[0]} Mellanox PCI function(s), {nics[1]} EFA device(s), {nics[2]} RDMA port(s)")
+            if server:
+                out.append(f"- NVIDIA packages: {', '.join(host.get('nvidia_packages') or []) or 'none found by rpm'}")
+                out.append(f"- Fabric manager / persistence daemon: {'; '.join(host.get('fabricmanager') or []) or 'not running'}")
         else:
             out.append("- Host facts: not collected (skipped with HOST_FACTS=0, or oc debug was not permitted)")
+        for problem in fabric_problems(smi or {}):
+            out.append(f"- **Not ready:** {problem}")
     out.append("")
-    return "\n".join(out)
+    return out
 
 
 def _cmd(args) -> int:
@@ -413,7 +451,18 @@ def _cmd(args) -> int:
     return 0
 
 
+def _cmd_fabric(args) -> int:
+    with open(args.xml, encoding="utf-8", errors="replace") as fh:
+        problems = fabric_problems(parse_smi_xml(fh.read()))
+    for p in problems:
+        print(p)
+    return 1 if problems else 0
+
+
 def register(sub) -> None:
+    p = sub.add_parser("smi-fabric", help="list GPUs whose NVSwitch fabric is not ready (exit 1 if any)")
+    p.add_argument("xml")
+    p.set_defaults(func=_cmd_fabric)
     p = sub.add_parser("inventory-build", help="build inventory.json and summary.md from raw collection")
     p.add_argument("dir")
     p.set_defaults(func=_cmd)

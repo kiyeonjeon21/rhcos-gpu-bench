@@ -201,11 +201,13 @@ data:
       "cpu": "",
       "memory": "",
       "security": "restricted",
+      "runner": null,
       "storage": null,
       "supported_modes": [
         "job",
         "podman",
-        "host"
+        "host",
+        "rhel"
       ],
       "result_class": "nccl-local",
       "hpl": null,

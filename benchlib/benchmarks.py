@@ -23,9 +23,11 @@ from .errors import UserError
 
 PAYLOAD = "/opt/rhcos-gpu-bench/payload"
 # Mode C mounts the run ConfigMap at /opt/rhcos-gpu-bench/run (files/ inside it), Mode B mounts the
-# node's run directory there, and Mode A rewrites this prefix to the node's run directory.
+# node's run directory there, and Modes A and R rewrite this prefix to the run directory.
 FILES = "/opt/rhcos-gpu-bench/run/files"
-MODES = ("job", "podman", "host")
+# job, podman, host: an OpenShift node (Modes C, B, A). rhel: a standalone RHEL server without
+# OpenShift (Mode R), driven on the server itself, for hardware acceptance before a cluster exists.
+MODES = ("job", "podman", "host", "rhel")
 SMOKE_MAX_SECONDS = 120
 BENCHMARKS = ("gpu-burn", "nccl", "hpl", "hpl-mxp", "vdbench", "dcgm")
 
@@ -349,7 +351,9 @@ def _hpl_common(values, ctx, mxp: bool):
         "files": files,
         "timeout": 7200,
         # NGC ships HPL only as a container with HPC-X/UCX inside; there is no host-native build.
-        "supported_modes": ["job", "podman"],
+        # On a RHEL server it runs under podman with the CDI devices nvidia-ctk generated there.
+        "supported_modes": ["job", "podman", "rhel"],
+        "rhel_runner": "podman",
         "result_class": result_class,
         "hpl": {"N": n, "NB": nb, "P": p, "Q": q, "gpus": n_gpu, "mem_fraction": values.get("HPL_MEM_FRACTION")},
         "shm": "16Gi",
@@ -419,7 +423,7 @@ def _vdbench(values, ctx):
             raise UserError("VDB_TARGET=existing-pvc needs VDB_PVC")
     elif target == "host-dir":
         if mode == "job":
-            raise UserError("VDB_TARGET=host-dir measures host storage and runs in Mode A or B only")
+            raise UserError("VDB_TARGET=host-dir measures host storage and runs in Modes A, B or R only")
         host_dir = values.get("VDB_HOST_DIR", "")
         if not host_dir.startswith("/") or host_dir.rstrip("/") in ("", "/var", "/var/tmp", "/tmp", "/sysroot", "/etc", "/usr", "/var/lib"):
             raise UserError("VDB_HOST_DIR must be an explicit dedicated mount point (it is verified on the node)")
@@ -452,17 +456,25 @@ def _dcgm(values, ctx):
             raise UserError("DCGM_PARAMS must look like test.parameter=value[;test.parameter=value]")
         notes.append(f"DCGM pass thresholds changed: -p {params}")
     pflag = f" -p '{params}'" if params else ""
-    cmd = ("nv-hostengine -n --log-filename /tmp/nv-hostengine.log & "
-           "sleep 5; dcgmi discovery -l; "
-           f"dcgmi diag -r {level}{pflag} -j > \"$BENCH_RESULTS/dcgm-diag.json\"; rc=$?; "
-           "cat \"$BENCH_RESULTS/dcgm-diag.json\"; kill %1 2>/dev/null; exit $rc")
+    diag = (f"dcgmi diag -r {level}{pflag} -j > \"$BENCH_RESULTS/dcgm-diag.json\"; rc=$?; "
+            "cat \"$BENCH_RESULTS/dcgm-diag.json\"; ")
+    if ctx["mode"] == "rhel":
+        # A RHEL server uses its installed DCGM (datacenter-gpu-manager), whose host engine usually
+        # runs as the nvidia-dcgm service already. Start a private one only when none answers.
+        cmd = ("he=''; if dcgmi discovery -l >/dev/null 2>&1; then echo 'using the running DCGM host engine'; "
+               "else nv-hostengine -n --log-filename \"$BENCH_RESULTS/nv-hostengine.log\" & he=$!; sleep 5; fi; "
+               "dcgmi discovery -l; " + diag + "if [ -n \"$he\" ]; then kill \"$he\" 2>/dev/null; fi; exit $rc")
+    else:
+        cmd = ("nv-hostengine -n --log-filename /tmp/nv-hostengine.log & "
+               "sleep 5; dcgmi discovery -l; " + diag + "kill %1 2>/dev/null; exit $rc")
     return {
         "notes": notes,
         "image_key": "IMAGE_DCGM",
         "command": cmd,
         "timeout": {1: 600, 2: 1800, 3: 3600, 4: 4 * 3600}[level],
-        # DCGM ships as a container (or RPMs); installing it on RHCOS is a host modification.
-        "supported_modes": ["job", "podman"],
+        # DCGM ships as a container (or RPMs); installing it on RHCOS is a host modification. A RHEL
+        # server uses the DCGM packages its administrators installed.
+        "supported_modes": ["job", "podman", "rhel"],
         "result_class": f"dcgm-diag-r{level}",
         "security": "privileged-diag" if values.get("DCGM_PRIVILEGED") == "1" else "restricted",
         "load_override": "sustained" if level >= 3 else None,
@@ -533,7 +545,10 @@ def build_spec(benchmark: str, profile_name: str, values: dict, mode: str, nodes
         "shm": values.get("SHM_SIZE", b.get("shm", "8Gi")),
         "cpu": values.get("CPU", ""),
         "memory": values.get("MEMORY", b.get("memory", "")),
-        "security": b.get("security", "restricted"),
+        # Mode R has no OpenShift security context; the run is a process of the invoking user.
+        "security": "server process (no OpenShift)" if mode == "rhel" else b.get("security", "restricted"),
+        # How Mode R starts it: native (payload binaries / host-installed tools) or podman (NGC image).
+        "runner": b.get("rhel_runner", "native") if mode == "rhel" else None,
         "storage": b.get("storage"),
         "supported_modes": b["supported_modes"],
         "result_class": b["result_class"],

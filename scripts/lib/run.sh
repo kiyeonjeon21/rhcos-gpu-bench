@@ -45,7 +45,9 @@ run_cleanup() {
 # ---------------------------------------------------------------------------
 _kernel_log() {
   local node="$1"
-  if [[ -n "$NODE_AGENT_POD$NODE_SSH_HOST" && "$NODE_TARGET" == "$node" ]]; then
+  if [[ -n "${RHEL_HOST:-}" && "$node" == "$RHEL_HOST" ]]; then
+    rhel_kernel_log
+  elif [[ -n "$NODE_AGENT_POD$NODE_SSH_HOST" && "$NODE_TARGET" == "$node" ]]; then
     node_sh 'dmesg 2>/dev/null || journalctl -k --no-pager -o short-monotonic'
   else
     local pod

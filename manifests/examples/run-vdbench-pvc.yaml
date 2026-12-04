@@ -179,6 +179,7 @@ data:
       "cpu": "",
       "memory": "",
       "security": "restricted",
+      "runner": null,
       "storage": {
         "target": "pvc",
         "storage_class": "",
@@ -188,7 +189,8 @@ data:
       "supported_modes": [
         "job",
         "podman",
-        "host"
+        "host",
+        "rhel"
       ],
       "result_class": "vdbench-pvc",
       "hpl": null,

@@ -70,6 +70,12 @@ Then `./bench operators install` uses the mirrored catalog sources like the onli
 The GPU Operator's driver image is not part of the operator catalog, and its tag depends on the RHCOS version (`nvcr.io/nvidia/driver:<driver>-rhcos<4.y>`).
 Set `--set GPU_DRIVER_VERSION=<driver>` when creating the bundle so it is added to the image set; without it, `bundle create` warns and the driver image has to be mirrored separately.
 
+## RHEL servers without OpenShift
+
+The same bundle serves Mode R on standalone RHEL GPU servers: copy it to the server, verify it, and run `./bench` from `rhcos-gpu-bench/` inside it.
+gpu-burn and NCCL binaries are unpacked from `images/*.oci.tar` without a container engine; HPL loads `images/hpc-benchmarks.oci.tar` into the server's podman.
+The NVIDIA driver, fabric manager, DCGM and NVIDIA Container Toolkit RPMs are not in the bundle: they come from NVIDIA's CUDA repository for RHEL through the site's own package mirror.
+
 ## Results out of the site
 
 `./bench export <run dirs or inventory dirs>` writes a sanitized tar.gz plus checksum.

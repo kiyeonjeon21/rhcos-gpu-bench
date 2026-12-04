@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Stub nvidia-smi for Mode R CLI tests: one L4. Behaviour is driven by environment variables:
+#   STUB_SMI_APPS=text      --query-compute-apps output (default: empty, the GPU is idle)
+#   STUB_SMI_FABRIC=state   NVSwitch fabric state in -q -x (default: N/A, no NVSwitch)
+#   STUB_LOG=path           every invocation is appended here
+[[ -z "${STUB_LOG:-}" ]] || printf 'nvidia-smi %s\n' "$*" >>"$STUB_LOG"
+case "$*" in
+-L) echo "GPU 0: NVIDIA L4 (UUID: GPU-11111111-2222-3333-4444-555555555555)" ;;
+"--query-gpu=index,name,memory.total,compute_cap,uuid --format=csv,noheader,nounits")
+	echo "0, NVIDIA L4, 23034, 8.9, GPU-11111111-2222-3333-4444-555555555555"
+	;;
+--query-compute-apps*) printf '%s' "${STUB_SMI_APPS:-}" ;;
+"--query-gpu=driver_version --format=csv,noheader") echo "580.95.05" ;;
+"--query-gpu=persistence_mode --format=csv,noheader") echo "Enabled" ;;
+"-q -x")
+	printf '<nvidia_smi_log><driver_version>580.95.05</driver_version><gpu id="00000000:31:00.0">'
+	printf '<product_name>NVIDIA L4</product_name><fabric><state>%s</state><status>N/A</status></fabric></gpu></nvidia_smi_log>\n' \
+		"${STUB_SMI_FABRIC:-N/A}"
+	;;
+*) exit 0 ;;
+esac

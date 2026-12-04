@@ -158,3 +158,68 @@ bench() { "$ROOT/bench" "$@"; }
   [ "$status" -eq 0 ]
   [[ "$output" == *"-5.00%"* ]]
 }
+
+# Mode R: a standalone RHEL server. The stub nvidia-smi stands in for the driver; no cluster exists.
+rhel_os() {
+  export BENCH_OS_RELEASE="$BATS_TEST_TMPDIR/os-release"
+  printf '%s\n' 'NAME="Red Hat Enterprise Linux"' 'ID="rhel"' 'VERSION_ID="9.6"' \
+    'PRETTY_NAME="Red Hat Enterprise Linux 9.6 (Plow)"' >"$BENCH_OS_RELEASE"
+  unset KUBECONFIG
+}
+
+@test "Mode R refuses to run on an OpenShift node" {
+  rhel_os
+  printf '%s\n' 'ID="rhcos"' 'OPENSHIFT_VERSION="4.20"' >"$BENCH_OS_RELEASE"
+  run bench run gpu-burn --mode rhel --dry-run --out "$OUT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"this is an OpenShift node"* ]]
+}
+
+@test "Mode R dry run needs no cluster and touches none" {
+  rhel_os
+  run bench run gpu-burn --mode rhel --dry-run --out "$OUT"
+  echo "$output"
+  [ "$status" -eq 0 ]
+  grep -q '"mode": "rhel"' "$OUT"/*/run-spec.json
+  grep -q '"runner": "native"' "$OUT"/*/run-spec.json
+  grep -q '^BENCH_CMD=cd .*/bin && ./gpu_burn' "$OUT"/*/host-command.txt
+  # Only nvidia-smi was called: no oc invocation at all.
+  [ -z "$(grep -v '^nvidia-smi ' "$STUB_LOG" 2>/dev/null)" ]
+}
+
+@test "Mode R sustained load needs --approve-load" {
+  rhel_os
+  run bench run gpu-burn --mode rhel --profile gpu-burn --out "$OUT" --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--approve-load"* ]]
+}
+
+@test "Mode R refuses busy GPUs" {
+  rhel_os
+  STUB_SMI_APPS="4242, python3, 1024 MiB" run bench run gpu-burn --mode rhel --out "$OUT" --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"the GPUs are in use"* ]]
+}
+
+@test "Mode R refuses an NVSwitch fabric that is not ready" {
+  rhel_os
+  STUB_SMI_FABRIC="In Progress" run bench run gpu-burn --mode rhel --dry-run --out "$OUT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"NVSwitch fabric not ready"* ]]
+}
+
+@test "Mode R only targets the server it runs on" {
+  rhel_os
+  run bench run gpu-burn --mode rhel --node some-other-server --dry-run --out "$OUT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"runs on this server"* ]]
+}
+
+@test "Mode R smoke needs no --node (dry run)" {
+  rhel_os
+  run bench smoke --mode rhel --dry-run --out "$OUT"
+  echo "$output"
+  [ "$status" -eq 0 ]
+  ls "$OUT" | grep -q -- '-gpu-burn-rhel-'
+  ls "$OUT" | grep -q -- '-nccl-rhel-'
+}

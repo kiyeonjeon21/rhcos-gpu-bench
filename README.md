@@ -4,12 +4,13 @@ Run standard GPU infrastructure benchmarks on Red Hat Enterprise Linux CoreOS (R
 
 - **Benchmarks:** gpu-burn, NVIDIA NCCL tests (single and multi-node), NVIDIA HPL and HPL-MxP (native and emulated FP64 kept apart), DCGM diagnostics, Oracle Vdbench.
 - **Three execution modes** with one result format: OpenShift Jobs (supported), Podman on the node and host-native binaries (both experimental, for comparison).
+- **RHEL server mode** for hardware acceptance before OpenShift exists: the same benchmarks and result format on a standalone RHEL GPU server, no containers needed for gpu-burn, NCCL and DCGM.
 - **Read-only inventory** of GPUs, drivers, topology, operators and nodes.
 - **Reports** in JSON, CSV, Markdown and standalone HTML, plus cross-mode comparison.
 - **Air-gapped delivery:** an offline bundle with digest-pinned images, operator mirror config, licenses and checksums, and a sanitized export for results.
 - **Disposable AWS lab** with priced, token-approved create steps, runtime limits that work without your laptop, and verified teardown.
 
-Status: implemented and statically validated; partly run on one NVIDIA L4 under OpenShift 4.20 (Mode C only).
+Status: implemented and statically validated; partly run on one NVIDIA L4 under OpenShift 4.20 (Mode C only); the RHEL server mode is not yet run on a GPU.
 Real-hardware results are recorded in [docs/validation-matrix.md](docs/validation-matrix.md) as they happen.
 Nothing in this README claims a result that is not in that matrix.
 
@@ -43,6 +44,19 @@ Images built by this repository have to be pushed to a registry the cluster can 
 ```
 
 HPL and HPL-MxP use NVIDIA's NGC `hpc-benchmarks` image by digest; DCGM uses the image the GPU Operator already runs.
+
+## Quick start on a RHEL GPU server (no OpenShift)
+
+On the server itself, with the NVIDIA driver installed and the toolkit unpacked from the offline bundle (which carries the benchmark binaries in `images/`):
+
+```sh
+./bench preflight --mode rhel                    # driver, NVSwitch fabric, which benchmarks can run here
+./bench smoke --mode rhel                        # gpu-burn 30 s, NCCL, DCGM r1 if installed
+./bench run gpu-burn --mode rhel --profile gpu-burn --approve-load
+./bench report results/
+```
+
+Details and requirements per benchmark in [docs/execution-modes.md](docs/execution-modes.md#mode-r-a-rhel-server-without-openshift).
 
 ## Quick start with an AWS lab cluster
 

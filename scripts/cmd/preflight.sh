@@ -1,5 +1,6 @@
 # shellcheck shell=bash
 # ./bench preflight [--kubeconfig PATH]
+# ./bench preflight --mode rhel             this standalone RHEL server (Mode R)
 #
 # Read-only checks in three groups. Each group is skipped when it does not apply:
 #   local    tools on this machine (bastion or laptop)
@@ -148,10 +149,105 @@ _pf_cluster() {
   fi
 }
 
+# Mode R: what this standalone server can run. Driver problems fail; missing optional parts
+# (podman for HPL, DCGM) only say which benchmarks are unavailable.
+_pf_rhel() {
+  head1 "This server (Mode R)"
+  rhel_target
+  rhel_print_target
+  ok "bash ${BASH_VERSION%%(*}"
+  local pyv
+  pyv="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)" || pyv=''
+  if [[ -n "$pyv" ]] && python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))'; then
+    ok "python3 $pyv"
+  else
+    _pf_fail "python3 3.9 or newer is required (found: ${pyv:-none})"
+  fi
+
+  head1 "NVIDIA driver"
+  if ! command -v nvidia-smi >/dev/null; then
+    _pf_fail "nvidia-smi not found: install the NVIDIA driver (NVIDIA's CUDA repository for RHEL)"
+    return 0
+  fi
+  local gpus
+  if ! gpus="$(nvidia-smi -L 2>&1)" || [[ -z "$gpus" ]]; then
+    _pf_fail "nvidia-smi does not list GPUs: ${gpus:-no output}"
+    return 0
+  fi
+  ok "driver $(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -n1), $(wc -l <<<"$gpus" | tr -d ' ') GPU(s)"
+  sed 's/ (UUID.*//; s/^/      /' <<<"$gpus"
+  info "kernel module: $(head -n1 /proc/driver/nvidia/version 2>/dev/null | sed 's/  */ /g' || echo unknown)"
+  local xml problems
+  xml="$(mktemp)"
+  if nvidia-smi -q -x >"$xml" 2>/dev/null; then
+    if problems="$(py smi-fabric "$xml")"; then
+      ok "NVSwitch fabric: ready or not applicable"
+    else
+      _pf_fail "NVSwitch fabric not ready (nvidia-fabricmanager must run, matching the driver version):"
+      sed 's/^/      /' <<<"$problems"
+    fi
+  fi
+  rm -f "$xml"
+  local pm
+  pm="$(nvidia-smi --query-gpu=persistence_mode --format=csv,noheader | sort -u | tr '\n' ' ')"
+  if [[ "$pm" == "Enabled " ]]; then
+    ok "persistence mode enabled"
+  else
+    info "persistence mode: $pm(nvidia-persistenced keeps the driver loaded between runs; recommended)"
+  fi
+
+  head1 "Benchmarks available here"
+  local n archive key ref
+  for n in gpu-burn nccl; do
+    key="IMAGE_${n//-/_}"
+    ref="$(python3 -c 'import os,sys; from benchlib.benchmarks import load_images; print(load_images(os.environ["BENCH_ROOT"]).get(sys.argv[1], ""))' "${key^^}")"
+    if archive="$(_rhel_archive "$n")"; then
+      ok "$n: payload from $archive"
+    elif command -v podman >/dev/null && podman image exists "$ref" 2>/dev/null; then
+      ok "$n: payload from the local podman image"
+    else
+      _pf_fail "$n: no payload (images/$n.oci.tar from the offline bundle, or BENCH_IMAGES_DIR)"
+    fi
+  done
+  if command -v podman >/dev/null; then
+    local kinds
+    kinds="$(cat /etc/cdi/*.yaml /etc/cdi/*.json /var/run/cdi/*.yaml /var/run/cdi/*.json 2>/dev/null | grep -Eo 'nvidia.com/gpu' | head -n1)"
+    if [[ -n "$kinds" ]]; then
+      ok "hpl, hpl-mxp: podman $(podman --version | awk '{print $3}') with an NVIDIA CDI spec"
+    else
+      warn "hpl, hpl-mxp: podman is here but no NVIDIA CDI spec (nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml)"
+    fi
+    if _rhel_archive hpc-benchmarks >/dev/null; then
+      ok "hpl, hpl-mxp: NGC image from $(_rhel_archive hpc-benchmarks)"
+    else
+      info "hpl, hpl-mxp: no images/hpc-benchmarks.oci.tar; the image is pulled from nvcr.io (needs network)"
+    fi
+  else
+    warn "hpl, hpl-mxp: unavailable (NVIDIA ships HPL only as a container image; needs podman)"
+  fi
+  if command -v dcgmi >/dev/null; then
+    ok "dcgm: $(dcgmi --version 2>/dev/null | sed -n 's/.*[Vv]ersion *: *//p' | head -n1)"
+  else
+    info "dcgm: not installed (NVIDIA datacenter-gpu-manager-4 packages); DCGM diagnostics unavailable"
+  fi
+  ((EUID == 0)) || warn "not root: the kernel log (Xid events) and DCGM may be unreadable; sudo -i is simplest"
+}
+
 cmd_preflight() {
   parse_flags "$@"
-  reject_flags --node --mode --gpus --duration --profile --via --cordon --approve-load
+  reject_flags --node --gpus --duration --profile --via --cordon --approve-load
   load_env
+  if [[ "${OPT_MODE:-}" == rhel ]]; then
+    _pf_rhel
+    echo
+    if ((_pf_failed)); then
+      bad "preflight found problems"
+      return 1
+    fi
+    ok "preflight passed"
+    return 0
+  fi
+  [[ -z "$OPT_MODE" ]] || die "--mode for preflight: only rhel (this standalone server)"
   _pf_local
   if [[ -n "${AWS_PROFILE:-}" && -n "${CLUSTER_NAME:-}" ]]; then
     require_aws_env

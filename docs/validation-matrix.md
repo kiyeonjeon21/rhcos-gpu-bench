@@ -4,7 +4,7 @@ What has actually been executed, and where.
 A cell says **yes** only when a run happened and its result directory exists; run IDs identify the evidence (result directories are not committed; sanitized copies of some outputs are in `tests/fixtures/outputs/captured-*`).
 **not run** means no attempt was made yet; it says nothing about whether it would work.
 
-Last updated: 2026-12-04, after the first AWS lab session.
+Last updated: 2026-12-05 (Mode R added, not yet run on a GPU).
 
 ## Lab session 2026-12-03
 
@@ -52,6 +52,11 @@ Columns:
 | dcgm, Mode A | no | n/a | n/a | n/a | n/a | would require installing DCGM on RHCOS | |
 | vdbench PVC, Mode C | yes | yes | not run | n/a | n/a | | needs a Vdbench archive from Oracle |
 | vdbench host-dir, Modes A/B | yes | yes | not run | n/a | n/a | | needs a Vdbench archive and a dedicated disk |
+| gpu-burn, Mode R (RHEL server) | yes | yes | not run | not run | not run | | needs a RHEL GPU server |
+| nccl single server, Mode R | yes | yes | not run | not run | not run | | needs a RHEL GPU server |
+| hpl / hpl-mxp, Mode R (podman + CDI) | yes | yes | not run | not run | not run | | needs a RHEL GPU server with podman and the NVIDIA Container Toolkit |
+| dcgm, Mode R (host DCGM) | yes | yes | not run | not run | not run | | needs a RHEL GPU server with DCGM installed |
+| vdbench host-dir, Mode R | yes | yes | not run | n/a | n/a | | needs a Vdbench archive and a dedicated disk |
 
 Every Mode C pod above was admitted under `restricted-v2` with no extra service account privileges.
 
@@ -92,6 +97,8 @@ Run IDs (all on node `ip-10-0-20-170`, Mode C):
 | `compare` | yes | yes | on synthetic fixtures only | needs runs of the same profile in two modes |
 | `export` | yes | yes | yes, 3 real runs | found and fixed one leak (the short host name in run IDs) and one false redaction |
 | `bundle create`, `verify`, `push` | yes | yes | not run | |
+| Payload from an OCI archive (`oci-extract`, Mode R) | yes | yes | yes, on the gpu-burn and nccl images saved by skopeo 1.24 | the unpacked payload matched `docker cp` of the same images file for file (content, modes, symlinks) |
+| NVSwitch fabric check (Mode R preflight and runs) | yes | yes | no NVSwitch system available | states and statuses from NVIDIA documentation; XML element names not yet seen on real hardware |
 | `images build`, `push` (internal registry) | yes | yes | yes, gpu-burn and nccl | push with a certificate kubeconfig needed a fix |
 | Image build: vdbench | yes | yes | not run | needs the archive |
 

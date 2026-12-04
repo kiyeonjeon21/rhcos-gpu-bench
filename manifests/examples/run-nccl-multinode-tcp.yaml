@@ -204,6 +204,7 @@ data:
       "cpu": "",
       "memory": "",
       "security": "restricted",
+      "runner": null,
       "storage": null,
       "supported_modes": [
         "job"

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# ./bench compare RUN_DIR RUN_DIR... [--set BASELINE=job|podman|host] [--set FORMAT=md|json]
+# ./bench compare RUN_DIR RUN_DIR... [--set BASELINE=job|podman|host|rhel] [--set FORMAT=md|json]
 # Read-only. Groups equivalent runs (benchmark, profile, GPU count) and reports deltas.
 
 cmd_compare() {

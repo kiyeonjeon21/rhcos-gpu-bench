@@ -309,13 +309,15 @@ def to_html(table: list, runs: list, title: str) -> str:
     for r, row in zip(runs, table):
         run = r["run"]
         cluster = run.get("cluster") or {}
+        host = run.get("host") or {}
         spark = (_sparkline(_telemetry_series(r["dir"], "power.draw"), "power (sum of GPUs)", "W")
                  + _sparkline(_telemetry_series(r["dir"], "temperature.gpu"), "temperature (hottest GPU)", "°C")
                  + _sparkline(_telemetry_series(r["dir"], "clocks.sm"), "SM clock (highest GPU)", "MHz"))
         fields = [
             ("Run ID", run.get("run_id")), ("Status", run.get("status")), ("Exit code", run.get("exit_code")),
             ("Result class", run.get("result_class")), ("Mode", run.get("mode_label")),
-            ("Cluster", f"{cluster.get('api')} (OpenShift {cluster.get('version')})"),
+            ("Server", f"{host.get('hostname')}: {host.get('os')}, kernel {host.get('kernel')} (no OpenShift)") if host
+            else ("Cluster", f"{cluster.get('api')} (OpenShift {cluster.get('version')})"),
             ("Driver / CUDA", f"{row['driver']} / {row['cuda']}"),
             ("Image", run.get("image")), ("Image digest", run.get("image_digest") or "-"),
             ("Command", run.get("command")), ("Started", run.get("started_at")),

@@ -252,3 +252,54 @@ class HplDeviceReserve(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ModeR(unittest.TestCase):
+    """Mode R: a standalone RHEL server, no OpenShift."""
+
+    def test_payload_benchmarks_run_natively(self):
+        for bench, values in (("gpu-burn", {"DURATION": "30", "LOAD": "smoke"}), ("nccl", {})):
+            s = spec(bench, values, mode="rhel")
+            self.assertEqual(s["runner"], "native")
+            self.assertEqual(s["security"], "server process (no OpenShift)")
+
+    def test_hpl_runs_the_ngc_image_under_podman(self):
+        for bench in ("hpl", "hpl-mxp"):
+            s = spec(bench, {"HPL_MEM_FRACTION": "0.3"}, mode="rhel")
+            self.assertEqual(s["runner"], "podman")
+            self.assertEqual(s["image_key"], "IMAGE_HPC_BENCHMARKS")
+
+    def test_dcgm_uses_a_running_host_engine_when_there_is_one(self):
+        s = spec("dcgm", {"DCGM_LEVEL": "1"}, mode="rhel")
+        self.assertEqual(s["runner"], "native")
+        self.assertIn("dcgmi discovery -l >/dev/null 2>&1", s["command"])
+        self.assertIn('kill "$he"', s["command"])
+        self.assertNotIn("%1", s["command"])
+        # The OpenShift modes still start their own host engine in the DCGM image.
+        self.assertIn("kill %1", spec("dcgm", {"DCGM_LEVEL": "1"})["command"])
+
+    def test_multinode_nccl_is_not_offered(self):
+        with self.assertRaises(UserError):
+            spec("nccl", {"NCCL_TRANSPORT": "tcp"}, mode="rhel", nodes=("a", "b"))
+
+    def test_vdbench_writes_to_the_dedicated_mount(self):
+        s = spec("vdbench", {"VDB_TARGET": "host-dir", "VDB_HOST_DIR": "/mnt/test", "VDB_WORKLOADS": "seq-read"},
+                 mode="rhel", count=0, gpu_list=[])
+        self.assertIn("anchor=/mnt/test/rhcos-gpu-bench-vdbench", s["files"]["vdbench.params"])
+        with self.assertRaises(UserError):
+            spec("vdbench", {"VDB_TARGET": "pvc", "VDB_WORKLOADS": "seq-read"}, mode="rhel", count=0, gpu_list=[])
+
+    def test_openshift_modes_have_no_runner(self):
+        self.assertIsNone(spec("gpu-burn", {"DURATION": "30", "LOAD": "smoke"})["runner"])
+
+    def test_every_profile_that_fits_a_single_server_builds(self):
+        from benchlib import profiles
+        d = os.path.join(ROOT, "profiles", "benchmarks")
+        for f in sorted(os.listdir(d)):
+            values = profiles.load(os.path.join(d, f))
+            if "multinode" in f or values["BENCHMARK"] == "vdbench":
+                continue
+            with self.subTest(profile=f):
+                s = b.build_spec(values["BENCHMARK"], f[:-4], values, "rhel", ["srv"], 8,
+                                 gpus(8, "NVIDIA B300 SXM6 AC", 275040, "10.3"), ROOT, "r", node_free_memory=2 << 40)
+                self.assertIn(s["runner"], ("native", "podman"))

@@ -1,5 +1,6 @@
 # shellcheck shell=bash
 # ./bench inventory [--node NODE[,NODE]] [--out DIR] [--set HOST_FACTS=0]
+# ./bench inventory --mode rhel             this standalone RHEL server (Mode R)
 #
 # Read-only. Collects cluster objects, nvidia-smi output from the GPU Operator's driver pods, and
 # (unless HOST_FACTS=0) host facts through `oc debug node`, which starts a temporary debug pod and
@@ -14,10 +15,49 @@ _inventory_gpu_nodes() {
   fi | sort -u
 }
 
+# Mode R: the server this runs on. Same raw layout as a cluster node, without the cluster part.
+_inventory_rhel() {
+  rhel_target
+  local dir nd
+  dir="${OPT_OUT:-$BENCH_ROOT/results}/inventory-$(timestamp)-rhel-$RHEL_HOST"
+  if ((DRY_RUN)); then
+    info "[dry-run] would collect this server ($RHEL_HOST) into $dir"
+    return 0
+  fi
+  nd="$dir/raw/nodes/$RHEL_HOST"
+  mkdir -p "$nd"
+  head1 "Inventory of $RHEL_HOST (standalone server)"
+  rhel_print_target
+  if command -v nvidia-smi >/dev/null && nvidia-smi -q -x >"$nd/nvidia-smi-q.xml" 2>/dev/null; then
+    nvidia-smi topo -m >"$nd/topo.txt" 2>&1 || true
+    nvidia-smi nvlink -s >"$nd/nvlink.txt" 2>&1 || true
+    nvidia-smi -q -d PERFORMANCE,CLOCK,POWER >"$nd/nvidia-smi-perf.txt" 2>&1 || true
+    ok "nvidia-smi"
+  else
+    rm -f "$nd/nvidia-smi-q.xml"
+    warn "nvidia-smi not usable: no GPU facts (is the NVIDIA driver installed?)"
+  fi
+  bash "$BENCH_ROOT/scripts/inventory/node-facts.sh" >"$nd/node-facts.txt" 2>"$nd/node-facts.err" || true
+  ok "host facts$( ((EUID == 0)) || printf ' (as %s; some facts need root)' "$(id -un)")"
+  python3 - "$dir/collection.json" "$RHEL_HOST" "$(iso_now)" "$(py_toolkit_version)" <<'PY'
+import json, sys
+json.dump({"target": "rhel", "host": sys.argv[2], "collected_at": sys.argv[3], "toolkit_version": sys.argv[4],
+           "host_facts": True}, open(sys.argv[1], "w"), indent=2)
+PY
+  head1 "Summary"
+  py inventory-build "$dir" | sed 's/^/  /'
+  ok "inventory: $dir/inventory.json"
+}
+
 cmd_inventory() {
   parse_flags "$@"
-  reject_flags --mode --gpus --duration --profile --via --cordon --approve-load
+  reject_flags --gpus --duration --profile --via --cordon --approve-load
   load_env
+  if [[ "${OPT_MODE:-}" == rhel ]]; then
+    _inventory_rhel
+    return
+  fi
+  [[ -z "$OPT_MODE" ]] || die "--mode for inventory: only rhel (this standalone server)"
   need_cluster
   local host_facts=1 s
   for s in "${OPT_EXTRA[@]}"; do

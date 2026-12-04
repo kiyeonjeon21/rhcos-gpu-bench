@@ -27,6 +27,7 @@ COMMAND_MODULES = [
     "report",
     "sanitize",
     "offline",
+    "ociextract",
 ]
 
 

@@ -101,6 +101,9 @@ The run spec is built once, in Python, from the benchmark profile, `--set` overr
 Each mode only decides how to start `entry.sh` with the same command and environment.
 `entry.sh` is POSIX `sh` so it runs unchanged in UBI images, the NGC image and on the RHCOS host.
 
+Mode R (a standalone RHEL server) follows the same sequence without the cluster: GPU facts and the idle gate come from the server's own `nvidia-smi`, the payload is unpacked from the bundle's OCI archive (`benchlib/ociextract.py`), and `entry.sh` runs in the foreground (or under podman for the NGC image).
+The parse and finalize steps are shared code (`run_finish`), so its `run.json` differs only in naming the server instead of a cluster.
+
 ## Result directory
 
 ```text
@@ -111,7 +114,7 @@ results/<UTC timestamp>-<benchmark>-<mode>-<node>/
   gpu-facts.csv        GPUs as seen before the run
   events.log           new NVRM/Xid kernel messages during the run, per node
   manifests.yaml       Mode C objects applied
-  podman-command.txt   Mode B command line;  host-command.txt  Mode A command line
+  podman-command.txt   Mode B / Mode R (podman) command line;  host-command.txt  Mode A / Mode R command line
   raw/
     stdout.log stderr.log exit_code started_at finished_at command.txt wrapper.log
     telemetry.csv telemetry.fields nvidia-smi-before.xml nvidia-smi-after.xml topology.txt nvlink.txt

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # rhcos-gpu-bench: GPU infrastructure benchmarking and validation for RHCOS / OpenShift.
-# Run ./bench help for usage. Designed to run from a bastion with bash, python3, oc and nothing else.
+# Run ./bench help for usage. Designed to run from a bastion with bash, python3, oc and nothing else,
+# or (Mode R) on a standalone RHEL GPU server with bash, python3 and the NVIDIA driver.
 set -euo pipefail
 
 BENCH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -9,7 +10,7 @@ export BENCH_ROOT
 # shellcheck source=scripts/lib/common.sh
 source "$BENCH_ROOT/scripts/lib/common.sh"
 require_bash4
-for _lib in cluster aws olm nodeexec run; do
+for _lib in cluster aws olm nodeexec run rhel; do
   # shellcheck disable=SC1090
   source "$BENCH_ROOT/scripts/lib/$_lib.sh"
 done
@@ -49,8 +50,9 @@ Other
   help
 
 Common flags
-  --node NAME        target node (required for anything that uses GPUs)
-  --mode MODE        job (default) | podman | host
+  --node NAME        target node (required for anything that uses GPUs on OpenShift)
+  --mode MODE        job (default) | podman | host on an OpenShift node;
+                     rhel: on this standalone RHEL server itself, no OpenShift (no --node needed)
   --gpus N|all       GPUs to use on the node (default: all allocatable)
   --duration SEC     benchmark duration where the benchmark has one
   --profile NAME     benchmark profile from profiles/benchmarks/ (or a path)

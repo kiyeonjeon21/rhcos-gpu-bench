@@ -1,5 +1,6 @@
 #!/bin/bash
-# Read-only host facts, run as root inside `chroot /host` on a node.
+# Read-only host facts, run as root inside `chroot /host` on a node, or directly on a standalone
+# server (Mode R).
 # Prints "### <section>" headers followed by raw command output; benchlib/inventory.py parses it.
 # Nothing here writes to the host.
 sec() { printf '### %s\n' "$1"; }
@@ -71,5 +72,7 @@ sec nvidia-params
 run sh -c 'grep -E "^(EnableStreamMemOPs|NVreg_OpenRmEnableUnsupportedGpus)" /proc/driver/nvidia/params'
 sec fabricmanager
 run sh -c 'pgrep -a nv-fabricmanager; pgrep -a nvidia-persistenced'
+sec nvidia-packages
+run sh -c "rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}\n' 'nvidia-*' 'kmod-nvidia*' 'cuda-drivers*' 'datacenter-gpu-manager*' 'libnvidia-*' 2>/dev/null"
 sec time
 run date -u +%Y-%m-%dT%H:%M:%SZ

@@ -275,3 +275,51 @@ class NodeFree(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ModeRTools(unittest.TestCase):
+    def test_cdi_index_names_from_nvidia_ctk(self):
+        # nvidia-ctk cdi generate names devices by index by default.
+        kinds = kube.parse_cdi_specs("### /etc/cdi/nvidia.yaml\ncdiVersion: 0.5.0\nkind: nvidia.com/gpu\n"
+                                     "devices:\n- name: \"0\"\n- name: \"1\"\n- name: all\n")
+        self.assertEqual(kube.pick_cdi_devices(kinds, ["GPU-a", "GPU-b"], True, ["0", "1"]), ["nvidia.com/gpu=all"])
+        self.assertEqual(kube.pick_cdi_devices(kinds, ["GPU-b"], False, ["1"]), ["nvidia.com/gpu=1"])
+        self.assertEqual(kube.pick_cdi_devices(kinds, ["GPU-b"], False, ["7"]), [])
+
+    def test_fabric_problems(self):
+        from benchlib import inventory
+        xml = """<nvidia_smi_log><driver_version>580.95</driver_version>
+<gpu id="00000000:18:00.0"><product_name>NVIDIA B300</product_name><fabric><state>Completed</state><status>Success</status></fabric></gpu>
+<gpu id="00000000:2A:00.0"><product_name>NVIDIA B300</product_name><fabric><state>In Progress</state><status>N/A</status></fabric></gpu>
+<gpu id="00000000:3A:00.0"><product_name>NVIDIA B300</product_name><fabric><state>Completed</state><status>Failure</status></fabric></gpu>
+<gpu id="00000000:5D:00.0"><product_name>NVIDIA L4</product_name><fabric><state>N/A</state><status>N/A</status></fabric></gpu>
+</nvidia_smi_log>"""
+        probs = inventory.fabric_problems(inventory.parse_smi_xml(xml))
+        self.assertEqual(probs, ["00000000:2A:00.0: NVSwitch fabric state In Progress",
+                                 "00000000:3A:00.0: NVSwitch fabric status Failure"])
+
+    def test_run_record_names_the_server(self):
+        from benchlib import runrecord
+        d = tempfile.mkdtemp()
+        try:
+            os.makedirs(os.path.join(d, "raw"))
+            pathlib.Path(d, "raw", "exit_code").write_text("0\n")
+            pathlib.Path(d, "run-spec.json").write_text(json.dumps({"run_id": "r", "mode": "rhel", "runner": "native"}))
+            args = type("A", (), {"image_id": "", "cluster_api": "", "cluster_id": "", "cluster_version": "",
+                                  "host_name": "gpu01", "host_os": "Red Hat Enterprise Linux 9.6 (Plow)",
+                                  "host_kernel": "5.14.0-570.el9.x86_64", "note": None, "security_deviation": None})()
+            rec = runrecord.finalize(d, args)
+            self.assertEqual(rec["mode_label"], "R: RHEL server (no OpenShift)")
+            self.assertEqual(rec["host"]["hostname"], "gpu01")
+            self.assertEqual(rec["runner"], "native")
+        finally:
+            shutil.rmtree(d)
+
+    def test_inventory_summary_of_a_server_has_no_cluster_section(self):
+        from benchlib import inventory
+        inv = {"collection": {"target": "rhel", "collected_at": "t", "toolkit_version": "v"}, "cluster": {},
+               "gpu_nodes": {"gpu01": {"nvidia_smi": {}, "host": {}, "topology": {}}}}
+        text = inventory.summary(inv)
+        self.assertIn("Standalone server", text)
+        self.assertNotIn("## Cluster", text)
+        self.assertIn("## GPU node gpu01", text)

@@ -194,11 +194,13 @@ data:
       "cpu": "",
       "memory": "",
       "security": "restricted",
+      "runner": null,
       "storage": null,
       "supported_modes": [
         "job",
         "podman",
-        "host"
+        "host",
+        "rhel"
       ],
       "result_class": "gpu-burn-fp32",
       "hpl": null,
