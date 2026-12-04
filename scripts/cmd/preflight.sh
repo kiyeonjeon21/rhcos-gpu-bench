@@ -210,9 +210,11 @@ _pf_rhel() {
     fi
   done
   if command -v podman >/dev/null; then
-    local kinds
-    kinds="$(cat /etc/cdi/*.yaml /etc/cdi/*.json /var/run/cdi/*.yaml /var/run/cdi/*.json 2>/dev/null | grep -Eo 'nvidia.com/gpu' | head -n1)"
-    if [[ -n "$kinds" ]]; then
+    local spec cdi=''
+    for spec in /etc/cdi/*.yaml /etc/cdi/*.json /var/run/cdi/*.yaml /var/run/cdi/*.json; do
+      [[ -f "$spec" ]] && grep -q 'nvidia.com/gpu' "$spec" && cdi="$spec"
+    done
+    if [[ -n "$cdi" ]]; then
       ok "hpl, hpl-mxp: podman $(podman --version | awk '{print $3}') with an NVIDIA CDI spec"
     else
       warn "hpl, hpl-mxp: podman is here but no NVIDIA CDI spec (nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml)"

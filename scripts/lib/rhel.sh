@@ -117,14 +117,16 @@ _rhel_archive() {
   return 1
 }
 
-# Payload directory for an image built here (gpu-burn, nccl, vdbench). Prints the path; sets
-# RUN_IMAGE_ID to the image digest it came from.
+# Payload directory for an image built here (gpu-burn, nccl, vdbench). Sets RHEL_PAYLOAD_DIR, and
+# RUN_IMAGE_ID to the image digest it came from. Not for $(...): both are globals of this shell.
+RHEL_PAYLOAD_DIR=''
 rhel_payload() {
   local name="$1" ref="$2" archive cache="$BENCH_ROOT/.cache/payload" dir
   if archive="$(_rhel_archive "$name")"; then
     log "payload of $name from $archive"
     dir="$(py oci-extract --archive "$archive" --name "$name" --cache "$cache")" || die "could not unpack $archive"
-    RUN_IMAGE_ID="$(cat "$dir/.image-digest")"
+    # "<archive>@sha256:..." so run.json records the digest the binaries came from.
+    RUN_IMAGE_ID="$(basename "$archive")@$(cat "$dir/.image-digest")"
   elif command -v podman >/dev/null && podman image exists "$ref" 2>/dev/null; then
     local id x
     id="$(podman image inspect "$ref" --format '{{.Id}}')"
@@ -138,31 +140,32 @@ rhel_payload() {
       podman rm "$x" >/dev/null
       [[ -d "$dir" ]] || die "could not copy the payload out of $ref"
     fi
-    RUN_IMAGE_ID="$(podman image inspect "$ref" --format '{{.Digest}}')"
+    RUN_IMAGE_ID="$ref@$(podman image inspect "$ref" --format '{{.Digest}}')"
   else
     die "no $name payload on this server. Mode R reads it from the offline bundle:
   images/$name.oci.tar next to the toolkit directory, or set BENCH_IMAGES_DIR=<dir with $name.oci.tar>.
   (With podman and the image $ref already loaded, that works too.)"
   fi
-  printf '%s' "$dir"
+  RHEL_PAYLOAD_DIR="$dir"
 }
 
-# A podman image reference to run for an NGC image, loading it from the bundle when needed.
+# The podman image to run for an NGC image, loaded from the bundle when needed. Sets RHEL_IMAGE
+# (what to pass to podman run) and RUN_IMAGE_ID (what the run record names). Not for $(...).
+RHEL_IMAGE=''
 rhel_podman_image() {
-  local name="$1" ref="$2" archive id
+  local name="$1" ref="$2" archive
   if podman image exists "$ref" 2>/dev/null; then
+    RHEL_IMAGE="$ref"
     RUN_IMAGE_ID="$ref"
-    printf '%s' "$ref"
   elif archive="$(_rhel_archive "$name")"; then
-    log "loading $name into podman from $archive (once)"
-    id="$(podman pull -q "oci-archive:$archive")" || die "podman could not load $archive"
-    RUN_IMAGE_ID="$(py oci-digest --archive "$archive")"
-    printf '%s' "$id"
+    info "loading $name into podman from $archive (once)"
+    RHEL_IMAGE="$(podman pull -q "oci-archive:$archive")" || die "podman could not load $archive"
+    RUN_IMAGE_ID="$(basename "$archive")@$(py oci-digest --archive "$archive")"
   else
-    log "pulling $ref"
+    info "pulling $ref"
     podman pull -q "$ref" >/dev/null || die "cannot pull $ref and no images/$name.oci.tar in the bundle"
+    RHEL_IMAGE="$ref"
     RUN_IMAGE_ID="$ref"
-    printf '%s' "$ref"
   fi
 }
 
@@ -226,8 +229,9 @@ _rhel_native() {
       warn "no $name payload here (images/$name.oci.tar or BENCH_IMAGES_DIR): a real run would stop"
     fi
   else
-    payload="$(rhel_payload "$name" "$(spec_get image)")"
-    ok "payload $payload"
+    rhel_payload "$name" "$(spec_get image)"
+    payload="$RHEL_PAYLOAD_DIR"
+    ok "payload $payload ($RUN_IMAGE_ID)"
   fi
   if [[ "$(spec_get storage.target 2>/dev/null || true)" == host-dir ]]; then
     local hd
@@ -300,7 +304,8 @@ _rhel_podman() {
     info "[dry-run] would run $(spec_get image) under podman with ${devices[*]}"
     return 0
   fi
-  image="$(rhel_podman_image "$name" "$(spec_get image)")"
+  rhel_podman_image "$name" "$(spec_get image)"
+  image="$RHEL_IMAGE"
 
   chmod 1777 "$RUN_DIR/raw"
   local cname shm args

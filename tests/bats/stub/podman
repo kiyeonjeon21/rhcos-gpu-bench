@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Stub podman for Mode R CLI tests: installed, with no images. Fails on anything that would change state.
+[[ -z "${STUB_LOG:-}" ]] || printf 'podman %s\n' "$*" >>"$STUB_LOG"
+case "$*" in
+--version) echo "podman version 5.4.0" ;;
+"image exists "*) exit 1 ;;
+*) exit 3 ;;
+esac

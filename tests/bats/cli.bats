@@ -183,8 +183,8 @@ rhel_os() {
   grep -q '"mode": "rhel"' "$OUT"/*/run-spec.json
   grep -q '"runner": "native"' "$OUT"/*/run-spec.json
   grep -q '^BENCH_CMD=cd .*/bin && ./gpu_burn' "$OUT"/*/host-command.txt
-  # Only nvidia-smi was called: no oc invocation at all.
-  [ -z "$(grep -v '^nvidia-smi ' "$STUB_LOG" 2>/dev/null)" ]
+  # Only the read-only stubs were called: no oc invocation at all.
+  [ -z "$(grep -Ev '^(nvidia-smi|podman --version|podman image exists)( |$)' "$STUB_LOG" 2>/dev/null)" ]
 }
 
 @test "Mode R sustained load needs --approve-load" {
@@ -222,4 +222,13 @@ rhel_os() {
   [ "$status" -eq 0 ]
   ls "$OUT" | grep -q -- '-gpu-burn-rhel-'
   ls "$OUT" | grep -q -- '-nccl-rhel-'
+}
+
+@test "Mode R preflight reports every section on a server without CDI specs or DCGM" {
+  rhel_os
+  run bench preflight --mode rhel
+  echo "$output"
+  [[ "$output" == *"NVIDIA driver"* ]]
+  [[ "$output" == *"hpl, hpl-mxp"* ]]
+  [[ "$output" == *"dcgm:"* ]]
 }
